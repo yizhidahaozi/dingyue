@@ -68,7 +68,7 @@ def parse_uri(uri):
         node = {"type":kind, "name":urllib.parse.unquote(u.fragment or kind),
                 "server":u.hostname, "port":u.port, "tls":security in ("tls","reality")}
         if kind == "vless":
-            node["uuid"] = u.username
+            node["uuid"] = urllib.parse.unquote(u.username or "")
             if q.get("flow"): node["flow"] = q["flow"][0]
         else:
             node["password"] = urllib.parse.unquote(u.username or "")
@@ -89,6 +89,11 @@ def parse_uri(uri):
         return node
     if uri.startswith("ss://"):
         body, _, fragment = uri[5:].partition("#")
+        # SIP003 plugin parameters change the actual proxy transport. Do not
+        # silently discard them and test/export a different, incomplete node.
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(uri).query)
+        if "plugin" in query:
+            raise ValueError("Shadowsocks SIP003 plugin URI is not supported by this tester")
         body = body.split("?",1)[0]
         if "@" not in body:
             decoded = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode()
@@ -99,7 +104,8 @@ def parse_uri(uri):
         cipher, password = auth.split(":",1)
         server, port = host.rsplit(":",1)
         return {"type":"ss", "name":urllib.parse.unquote(fragment or "ss"), "server":server.strip("[]"),
-                "port":int(port), "cipher":cipher, "password":password}
+                "port":int(port), "cipher":urllib.parse.unquote(cipher),
+                "password":urllib.parse.unquote(password)}
     return None
 
 def reachable(n):
@@ -148,7 +154,18 @@ def main():
             n = parse_uri(clean_uri)
             if not n or not n.get("server") or not n.get("port"):
                 continue
-            key = (n["type"], n["server"], n["port"], n.get("uuid") or n.get("password") or "")
+            # Keep distinct configurations on the same endpoint: cipher,
+            # transport, TLS/SNI, flow and Reality credentials can all matter.
+            reality = n.get("reality", {})
+            key = (
+                n["type"], n["server"], n["port"],
+                n.get("uuid") or n.get("password") or "",
+                n.get("cipher", ""), n.get("network", "tcp"),
+                n.get("tls", False), n.get("servername", ""),
+                n.get("flow", ""), n.get("ws_path", ""), n.get("ws_host", ""),
+                n.get("grpc_service_name", ""),
+                reality.get("public_key", ""), reality.get("short_id", ""),
+            )
             if key in seen:
                 continue
             seen.add(key)
