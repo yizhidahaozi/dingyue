@@ -12,6 +12,9 @@ SOURCES = [
     "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
     "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
     "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+    # Supplementary public Gist Base64 feed; only supported V2Ray URI schemes
+    # are parsed, and every imported node must pass the same TCP + proxy checks.
+    "https://gist.githubusercontent.com/shuaidaoya/9e5cf2749c0ce79932dd9229d9b4162b/raw/base64.txt",
 ]
 TIMEOUT = 3
 MAX_WORKERS = 64
