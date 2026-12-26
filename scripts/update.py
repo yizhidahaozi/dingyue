@@ -111,7 +111,9 @@ def reachable(n):
 
 def singbox(n):
     kind = n["type"]
-    out = {"type":kind, "tag":n["name"], "server":n["server"], "server_port":n["port"]}
+    # sing-box uses the outbound type name "shadowsocks" (not the URI scheme "ss").
+    outbound_type = "shadowsocks" if kind == "ss" else kind
+    out = {"type":outbound_type, "tag":n["name"], "server":n["server"], "server_port":n["port"]}
     for key in ("uuid", "password", "flow"):
         if key in n:
             out[key] = n[key]
