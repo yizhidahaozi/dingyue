@@ -52,7 +52,7 @@
 - 手动任务：在本仓库打开 **Actions → Update public VPN subscriptions → Run workflow**。
 - 源码变更：工作流也配置了相关文件变更触发，便于修改后验证流程。
 
-自动任务是否成功，以 [Actions 运行记录](https://github.com/yizhidahaozi/dingyue/actions) 中的运行结果为准。任务排队、失败或发布权限错误时，订阅文件不会因为“配置了定时任务”就自动变成最新版本。
+自动任务是否成功，以 [Actions 运行记录](https://github.com/yizhidahaozi/dingyue/actions) 中的运行结果为准。任务排队、失败或发布权限错误时，订阅文件不会因为“配置了定时任务”就自动变成最新版本。脚本在没有筛选出可用节点、或所有采集源均失败时会终止发布，避免用空订阅覆盖上一次结果。
 
 ## 📦 输出文件说明
 
@@ -63,6 +63,8 @@
 | `output/clash.yaml` | Clash YAML 配置，包含代理节点和基础选择策略 | Clash / Clash Verge / mihomo |
 | `output/singbox.json` | sing-box JSON 配置，包含代理出站和选择器 | sing-box |
 | `output/all.txt` | 通过 TCP 检查的节点 URI 的 Base64 编码 | 支持 Base64 订阅的客户端 |
+| `output/v2ray-base64.txt` | 与 `all.txt` 内容一致的兼容旧文件名 | 兼容原有订阅地址 |
+| `output/status.json` | 最近一次成功更新的状态、节点数量和协议统计 | 查看订阅健康状态 |
 | `output/manifest.json` | 本次检查时间、来源数量、候选数量、TCP 可连接数量及检测说明 | 查看更新概要 |
 
 `manifest.json` 中的数量是采集和基础 TCP 检查统计，不代表这些节点都能成功代理实际网络流量。
