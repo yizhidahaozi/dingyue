@@ -110,7 +110,7 @@ def fetch_clashnode():
                 page = requests.get(article_url, headers=UA, timeout=20)
                 page.raise_for_status()
                 shard_urls = list(dict.fromkeys(re.findall(
-                    r'https?://node\.clashnode\.net/uploads/\d{4}/\d{2}/\\d+-\d{8}\.txt',
+                    r'https?://node\.clashnode\.net/uploads/\d{4}/\d{2}/\d+-\d{8}\.txt',
                     page.text
                 )))
                 chunks = []
