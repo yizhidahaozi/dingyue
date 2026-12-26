@@ -31,7 +31,20 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install requests pyyaml
+      - name: Install pinned sing-box
+        run: |
+          VERSION="1.14.11"
+          ARCHIVE="$RUNNER_TEMP/sing-box.tar.gz"
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${VERSION}/sing-box-${VERSION}-linux-amd64.tar.gz" -o "$ARCHIVE"
+          echo "4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec  $ARCHIVE" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/sing-box"
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/sing-box" --strip-components=1
+          chmod +x "$RUNNER_TEMP/sing-box/sing-box"
+          echo "$RUNNER_TEMP/sing-box" >> "$GITHUB_PATH"
       - name: Collect and validate nodes
+        env:
+          PROXY_TEST_WORKERS: "12"
+          PROXY_TEST_TIMEOUT: "10"
         run: python scripts/update.py
       - name: Validate publish artifacts
         run: |
