@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fetch public proxy subscriptions, keep TCP-reachable URI nodes, and export configs."""
-import base64, json, os, re, socket, urllib.parse
+import base64, gzip, ipaddress, json, os, re, socket, tempfile, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -298,6 +298,54 @@ def singbox(n):
         if n.get("grpc_service_name"): out["transport"]["service_name"] = n["grpc_service_name"]
     return out
 
+def load_geoip_reader():
+    """Load the current monthly DB-IP Country Lite database; fail open if unavailable."""
+    try:
+        import maxminddb
+        now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        url = f"https://download.db-ip.com/free/dbip-country-lite-{now:%Y-%m}.mmdb.gz"
+        response = requests.get(url, headers=UA, timeout=90)
+        response.raise_for_status()
+        with tempfile.NamedTemporaryFile(prefix="dbip-country-", suffix=".mmdb", delete=False) as handle:
+            database_path = handle.name
+            with gzip.GzipFile(fileobj=__import__("io").BytesIO(response.content)) as compressed:
+                while chunk := compressed.read(1024 * 1024):
+                    handle.write(chunk)
+        return maxminddb.open_database(database_path), database_path, url
+    except Exception as exc:
+        print(f"GeoIP database unavailable; country classification skipped: {exc}")
+        return None, None, None
+
+
+def lookup_country(reader, server, cache):
+    """Resolve a node endpoint to an IP and look up its country without trusting its label."""
+    if not reader:
+        return None, None
+    if server not in cache:
+        try:
+            try:
+                addresses = [str(ipaddress.ip_address(server))]
+            except ValueError:
+                addresses = sorted({
+                    item[4][0] for item in socket.getaddrinfo(server, None, type=socket.SOCK_STREAM)
+                })
+            result = (None, None)
+            for address in addresses:
+                ip = ipaddress.ip_address(address)
+                if not ip.is_global:
+                    continue
+                record = reader.get(address) or {}
+                country = record.get("country", {})
+                code = country.get("iso_code")
+                if code:
+                    result = (code, country.get("names", {}).get("en"))
+                    break
+            cache[server] = result
+        except Exception:
+            cache[server] = (None, None)
+    return cache[server]
+
+
 def main():
     text = fetch_all()
     uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+", text)
@@ -374,6 +422,28 @@ def main():
             "refusing to overwrite the last published subscriptions."
         )
 
+    # Country labels are derived from the node endpoint IP, never from user-supplied
+    # node names. GeoIP is supplemental metadata; its outage must not block publishing.
+    geo_reader, geo_path, geo_url = load_geoip_reader()
+    geo_cache = {}
+    country_results = [lookup_country(geo_reader, n["server"], geo_cache) for n in nodes]
+    if geo_reader:
+        geo_reader.close()
+    if geo_path:
+        try:
+            os.unlink(geo_path)
+        except OSError:
+            pass
+    country_counts = {}
+    for code, _ in country_results:
+        if code:
+            country_counts[code] = country_counts.get(code, 0) + 1
+    print("GeoIP country coverage: " + json.dumps({
+        "classified": sum(1 for code, _ in country_results if code),
+        "unclassified": sum(1 for code, _ in country_results if not code),
+        "countries": country_counts
+    }, ensure_ascii=False, sort_keys=True))
+
     Path("output").mkdir(exist_ok=True)
     proxies = []
     for n in nodes:
@@ -413,9 +483,24 @@ def main():
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
         "latency_measurement": "curl HTTPS elapsed time in milliseconds, first successful endpoint; indicative only",
+        "geoip_source": {
+            "name": "DB-IP IP to Country Lite",
+            "url": "https://db-ip.com/db/download/ip-to-country-lite",
+            "database_url": geo_url,
+            "license": "CC BY 4.0",
+            "attribution": "IP Geolocation by DB-IP.com",
+            "accuracy_note": "Country-level IP geolocation is approximate; VPN exit IP location may differ from provider labels."
+        } if geo_url else {"status": "unavailable; country fields omitted"},
+        "country_counts": country_counts,
+        "country_classified_count": sum(1 for code, _ in country_results if code),
         "node_metrics": [
-            {"name": n["name"], "protocol": n["type"], "server": n["server"], "latency_ms": latency}
-            for n, _, latency in measured
+            {
+                "name": n["name"], "protocol": n["type"], "server": n["server"],
+                "latency_ms": latency,
+                **({"country_code": country_results[i][0], "country_name": country_results[i][1]}
+                   if country_results[i][0] else {})
+            }
+            for i, (n, _, latency) in enumerate(measured)
         ],
         "note": "Proxy-usable means a sing-box outbound passed an HTTPS request through a local SOCKS5 inbound. Latency is a single successful HTTPS request, not a sustained speed test. Tests cover a rotating slice; this is not a privacy or anonymity audit."
     }
