@@ -54,6 +54,7 @@ jobs:
           test -s output/v2ray-base64.txt
           test -s output/manifest.json
           test -s output/status.json
+          find output/by-country/v2ray -maxdepth 1 -type f -name "*.txt" -size +0c | grep -q .
           python - <<'PY'
           import json, yaml
           with open("output/clash.yaml", encoding="utf-8") as f:
@@ -75,6 +76,9 @@ jobs:
           cd ..
           mkdir -p publish/output
           cp output/clash.yaml output/singbox.json output/all.txt output/v2ray-base64.txt output/manifest.json output/status.json publish/output/
+          rm -rf publish/output/by-country/v2ray
+          mkdir -p publish/output/by-country/v2ray
+          if [ -d output/by-country/v2ray ]; then cp output/by-country/v2ray/*.txt publish/output/by-country/v2ray/; fi
           cd publish
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
