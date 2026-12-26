@@ -43,7 +43,7 @@ def _check_one(outbound, binary):
             )
             if checked.returncode != 0:
                 detail = (checked.stderr or checked.stdout).strip().replace("\n", " ")[:240]
-                return False, "config_invalid: " + detail
+                return False, "config_invalid: " + detail, None
             process = subprocess.Popen(
                 [binary, "run", "-c", path],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -55,7 +55,7 @@ def _check_one(outbound, binary):
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         detail = (process.stderr.read() or b"").decode(errors="replace").strip()[:200]
-                        return False, "process_exit: " + detail
+                        return False, "process_exit: " + detail, None
                     try:
                         with socket.create_connection(("127.0.0.1", port), timeout=0.2):
                             listening = True
@@ -63,14 +63,14 @@ def _check_one(outbound, binary):
                     except OSError:
                         time.sleep(0.1)
                 if not listening:
-                    return False, "inbound_not_listening"
+                    return False, "inbound_not_listening", None
                 last_error = "no_http_response"
                 for url in TEST_URLS:
                     try:
                         result = subprocess.run(
                             [
                                 "curl", "--silent", "--show-error", "--noproxy", "",
-                                "--output", "/dev/null", "--write-out", "%{http_code}",
+                                "--output", "/dev/null", "--write-out", "%{http_code} %{time_total}",
                                 "--proxy", f"socks5h://127.0.0.1:{port}",
                                 "--connect-timeout", "5", "--max-time", str(TIMEOUT),
                                 "--max-redirs", "0", url,
@@ -79,16 +79,18 @@ def _check_one(outbound, binary):
                             text=True, timeout=TIMEOUT + 2, check=False,
                         )
                         try:
-                            status = int(result.stdout.strip()[-3:])
+                            status_text, elapsed_text = result.stdout.strip().split()[-2:]
+                            status = int(status_text)
+                            latency_ms = round(float(elapsed_text) * 1000, 1)
                         except (ValueError, TypeError):
-                            status = 0
+                            status, latency_ms = 0, None
                         if result.returncode == 0 and 200 <= status < 400:
-                            return True, "ok"
+                            return True, "ok", latency_ms
                         detail = result.stderr.strip().replace("\n", " ")[:140]
                         last_error = f"http_{status}_curl_{result.returncode}: {detail}"
                     except subprocess.TimeoutExpired:
                         last_error = "curl_timeout"
-                return False, last_error
+                return False, last_error, None
             finally:
                 process.terminate()
                 try:
@@ -97,7 +99,7 @@ def _check_one(outbound, binary):
                     process.kill()
                     process.wait(timeout=1)
         except (OSError, subprocess.SubprocessError) as exc:
-            return False, f"runner_error: {type(exc).__name__}: {str(exc)[:160]}"
+            return False, f"runner_error: {type(exc).__name__}: {str(exc)[:160]}", None
 
 
 def check_proxies(outbounds):
@@ -106,10 +108,10 @@ def check_proxies(outbounds):
         raise RuntimeError("sing-box binary not found; install the pinned binary in the workflow.")
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(pool.map(lambda outbound: _check_one(outbound, binary), outbounds))
-    counts = Counter(reason.split(":", 1)[0] for ok, reason in results)
+    counts = Counter(reason.split(":", 1)[0] for ok, reason, _ in results)
     print("Proxy test diagnostics: " + json.dumps(dict(counts), ensure_ascii=False, sort_keys=True))
-    for ok, reason in results:
+    for ok, reason, _ in results:
         if not ok:
             print("Proxy test sample failure: " + reason)
             break
-    return [ok for ok, _ in results]
+    return [(ok, latency_ms) for ok, _, latency_ms in results]
