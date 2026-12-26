@@ -163,7 +163,8 @@ def main():
                 n.get("cipher", ""), n.get("network", "tcp"),
                 n.get("tls", False), n.get("servername", ""),
                 n.get("flow", ""), n.get("ws_path", ""), n.get("ws_host", ""),
-                n.get("grpc_service_name", ""),
+                n.get("grpc_service_name", ""), n.get("fingerprint", ""),
+                tuple(n.get("alpn", [])),
                 reality.get("public_key", ""), reality.get("short_id", ""),
             )
             if key in seen:
