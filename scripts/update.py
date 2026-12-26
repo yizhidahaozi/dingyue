@@ -183,11 +183,18 @@ def main():
             "refusing to overwrite the last published subscriptions."
         )
 
-    # Test a rotating slice each six-hour run to bound runtime while covering the pool.
+    # Spread each six-hour test batch across the full TCP-reachable pool.
+    # A contiguous slice can accidentally select one bad region of the source list
+    # and produce zero usable nodes even when healthy nodes exist elsewhere.
     test_limit = min(400, len(tcp_candidates))
     slot = int(__import__("time").time() // (6 * 3600))
-    start = (slot * test_limit) % len(tcp_candidates)
-    selected = (tcp_candidates[start:] + tcp_candidates[:start])[:test_limit]
+    pool_size = len(tcp_candidates)
+    start = slot % pool_size
+    if test_limit == pool_size:
+        selected = tcp_candidates
+    else:
+        selected_indices = [(start + (i * pool_size // test_limit)) % pool_size for i in range(test_limit)]
+        selected = [tcp_candidates[index] for index in selected_indices]
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
     # Break down end-to-end results by protocol to isolate parser/outbound regressions.
     protocol_diagnostics = {}
