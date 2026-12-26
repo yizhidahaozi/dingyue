@@ -15,12 +15,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: subscription-update
+  group: subscription-update-v2
   cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout automation
         uses: actions/checkout@v4
