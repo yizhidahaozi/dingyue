@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: pip install requests pyyaml
+        run: pip install requests pyyaml maxminddb
       - name: Install pinned sing-box
         run: |
           VERSION="1.14.11"
