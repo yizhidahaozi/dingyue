@@ -106,7 +106,9 @@ def main():
             key = (n["type"], n["server"], n["port"], n.get("uuid") or n.get("password") or "")
             if key in seen: continue
             seen.add(key)
-            if reachable(n):\n                nodes.append(n)\n                valid_uris.append(uri.rstrip(",;"))
+            if reachable(n):
+                nodes.append(n)
+                valid_uris.append(uri.rstrip(",;"))
         except Exception:
             continue
     Path("output").mkdir(exist_ok=True)
@@ -127,7 +129,7 @@ def main():
            {"type":"direct","tag":"direct"}],
           "route":{"final":"节点选择"}}
     Path("output/singbox.json").write_text(json.dumps(sb, ensure_ascii=False, indent=2), encoding="utf-8")
-    raw = "\n".join(uris).encode()
+    raw = "\n".join(valid_uris).encode()
     Path("output/all.txt").write_text(base64.b64encode(raw).decode() + "\n", encoding="utf-8")
     Path("output/manifest.json").write_text(json.dumps({
         "checked_at":__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
