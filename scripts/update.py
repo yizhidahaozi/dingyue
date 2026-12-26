@@ -197,18 +197,20 @@ def main():
         selected_indices = [(start + (i * pool_size // test_limit)) % pool_size for i in range(test_limit)]
         selected = [tcp_candidates[index] for index in selected_indices]
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
-    # Break down end-to-end results by protocol to isolate parser/outbound regressions.
+    # Break down end-to-end results by protocol and retain measured HTTPS latency.
     protocol_diagnostics = {}
-    for (node, _), is_usable in zip(selected, proxy_results):
+    measured = []
+    for (node, uri), (is_usable, latency_ms) in zip(selected, proxy_results):
         item = protocol_diagnostics.setdefault(node["type"], {"tested": 0, "usable": 0})
         item["tested"] += 1
         item["usable"] += int(is_usable)
-    print("Proxy test protocol diagnostics: " + json.dumps(protocol_diagnostics, ensure_ascii=False, sort_keys=True))
-    nodes, valid_uris = [], []
-    for (node, uri), is_usable in zip(selected, proxy_results):
         if is_usable:
-            nodes.append(node)
-            valid_uris.append(uri)
+            measured.append((node, uri, latency_ms))
+    print("Proxy test protocol diagnostics: " + json.dumps(protocol_diagnostics, ensure_ascii=False, sort_keys=True))
+    # Fastest measured nodes appear first in V2Ray-compatible subscriptions.
+    measured.sort(key=lambda item: item[2] if item[2] is not None else float("inf"))
+    nodes = [node for node, _, _ in measured]
+    valid_uris = [uri for _, uri, _ in measured]
     if not nodes:
         raise RuntimeError(
             f"No end-to-end proxy tests passed among {len(selected)} TCP-reachable nodes; "
@@ -250,7 +252,12 @@ def main():
         "proxy_test_limit_per_run": test_limit,
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
-        "note": "Proxy-usable means a sing-box outbound passed an HTTPS request through a local SOCKS5 inbound. Tests cover a rotating slice; this is not a speed, privacy, or anonymity audit."
+        "latency_measurement": "curl HTTPS elapsed time in milliseconds, first successful endpoint; indicative only",
+        "node_metrics": [
+            {"name": n["name"], "protocol": n["type"], "server": n["server"], "latency_ms": latency}
+            for n, _, latency in measured
+        ],
+        "note": "Proxy-usable means a sing-box outbound passed an HTTPS request through a local SOCKS5 inbound. Latency is a single successful HTTPS request, not a sustained speed test. Tests cover a rotating slice; this is not a privacy or anonymity audit."
     }
     Path("output/manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     Path("output/status.json").write_text(json.dumps({
