@@ -48,3 +48,5 @@ jobs:
             git commit -m "chore: refresh public subscriptions"
             git push
           fi
+
+# Initial execution trigger
