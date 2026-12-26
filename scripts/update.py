@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Fetch public proxy subscriptions, keep TCP-reachable URI nodes, and export configs."""
+import base64, json, os, re, socket, urllib.parse
+from pathlib import Path
+
+import requests
+import yaml
+
+SOURCES = [
+    "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
+    "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+    "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+]
+TIMEOUT = 5
+UA = {"User-Agent": "Mozilla/5.0 subscription-updater/1.0"}
+
+def decode_text(raw):
+    raw = raw.strip()
+    for candidate in (raw, raw + "=" * (-len(raw) % 4)):
+        try:
+            decoded = base64.b64decode(candidate).decode("utf-8", "ignore")
+            if re.search(r"(vmess|vless|trojan|ss)://", decoded):
+                return decoded
+        except Exception:
+            pass
+    return raw
+
+def fetch_all():
+    chunks = []
+    for url in SOURCES:
+        try:
+            response = requests.get(url, headers=UA, timeout=20)
+            response.raise_for_status()
+            chunks.append(decode_text(response.text))
+            print(f"Fetched {url}")
+        except Exception as exc:
+            print(f"Source skipped: {url}: {exc}")
+    return "\n".join(chunks)
+
+def parse_uri(uri):
+    uri = uri.strip()
+    if uri.startswith("vmess://"):
+        token = uri[8:].split("#", 1)[0]
+        data = json.loads(base64.b64decode(token + "=" * (-len(token) % 4)))
+        return {"type":"vmess", "name":urllib.parse.unquote(uri.split("#",1)[1]) if "#" in uri else data.get("ps","vmess"),
+                "server":data["add"], "port":int(data["port"]), "uuid":data["id"],
+                "alterId":int(data.get("aid",0)), "cipher":data.get("scy","auto"),
+                "tls":data.get("tls") == "tls", "network":data.get("net","tcp")}
+    if uri.startswith("vless://") or uri.startswith("trojan://"):
+        u = urllib.parse.urlsplit(uri)
+        q = urllib.parse.parse_qs(u.query)
+        kind = u.scheme
+        node = {"type":kind, "name":urllib.parse.unquote(u.fragment or kind),
+                "server":u.hostname, "port":u.port, "tls":q.get("security",[""])[0] in ("tls","reality")}
+        if kind == "vless":
+            node["uuid"] = u.username
+            if q.get("type"): node["network"] = q["type"][0]
+            if q.get("flow"): node["flow"] = q["flow"][0]
+        else:
+            node["password"] = urllib.parse.unquote(u.username or "")
+        if q.get("sni"): node["servername"] = q["sni"][0]
+        return node
+    if uri.startswith("ss://"):
+        body, _, fragment = uri[5:].partition("#")
+        body = body.split("?",1)[0]
+        if "@" not in body:
+            decoded = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode()
+            body = decoded
+        auth, host = body.rsplit("@",1)
+        if ":" not in auth:
+            auth = base64.urlsafe_b64decode(auth + "=" * (-len(auth) % 4)).decode()
+        cipher, password = auth.split(":",1)
+        server, port = host.rsplit(":",1)
+        return {"type":"ss", "name":urllib.parse.unquote(fragment or "ss"), "server":server.strip("[]"),
+                "port":int(port), "cipher":cipher, "password":password}
+    return None
+
+def reachable(n):
+    try:
+        with socket.create_connection((n["server"], int(n["port"])), timeout=TIMEOUT):
+            return True
+    except Exception:
+        return False
+
+def singbox(n):
+    kind = n["type"]
+    out = {"type":kind, "tag":n["name"], "server":n["server"], "server_port":n["port"]}
+    for key in ("uuid","password","flow","alterId","cipher"):
+        if key in n: out[{"alterId":"alter_id"}.get(key,key)] = n[key]
+    if kind == "vmess": out["security"] = n.get("cipher","auto")
+    if n.get("tls"):
+        out["tls"] = {"enabled":True}
+        if n.get("servername"): out["tls"]["server_name"] = n["servername"]
+    if n.get("network") and n["network"] != "tcp":
+        out["transport"] = {"type":n["network"]}
+    return out
+
+def main():
+    text = fetch_all()
+    uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+", text)
+    nodes, seen = [], set()
+    for uri in uris:
+        try:
+            n = parse_uri(uri.rstrip(",;"))
+            if not n or not n.get("server") or not n.get("port"): continue
+            key = (n["type"], n["server"], n["port"], n.get("uuid") or n.get("password") or "")
+            if key in seen: continue
+            seen.add(key)
+            if reachable(n): nodes.append(n)
+        except Exception:
+            continue
+    Path("output").mkdir(exist_ok=True)
+    proxies = []
+    for n in nodes:
+        p = {k:v for k,v in n.items() if k != "name"}
+        p["name"] = n["name"]
+        p["udp"] = True
+        if n["type"] in ("vmess","vless","trojan"): p["tls"] = bool(n.get("tls"))
+        proxies.append(p)
+    clash = {"port":7890, "socks-port":7891, "allow-lan":False, "mode":"rule",
+             "log-level":"warning", "proxies":proxies,
+             "proxy-groups":[{"name":"🚀 节点选择","type":"select","proxies":[p["name"] for p in proxies] + ["DIRECT"]}],
+             "rules":["MATCH,🚀 节点选择"]}
+    Path("output/clash.yaml").write_text(yaml.safe_dump(clash, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    sb = {"log":{"level":"warn"}, "outbounds":[singbox(n) for n in nodes] +
+          [{"type":"selector","tag":"节点选择","outbounds":[n["name"] for n in nodes]+["direct"]},
+           {"type":"direct","tag":"direct"}],
+          "route":{"final":"节点选择"}}
+    Path("output/singbox.json").write_text(json.dumps(sb, ensure_ascii=False, indent=2), encoding="utf-8")
+    raw = "\n".join(uris).encode()
+    Path("output/all.txt").write_text(base64.b64encode(raw).decode() + "\n", encoding="utf-8")
+    Path("output/manifest.json").write_text(json.dumps({
+        "checked_at":__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+        "sources":len(SOURCES), "fetched_uri_count":len(uris), "tcp_reachable_count":len(nodes),
+        "note":"TCP reachability only; not an end-to-end proxy or anonymity test."
+    }, indent=2), encoding="utf-8")
+    print(f"Exported {len(nodes)} TCP-reachable nodes from {len(uris)} candidates.")
+
+if __name__ == "__main__":
+    main()
