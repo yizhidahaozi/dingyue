@@ -6,6 +6,7 @@ from pathlib import Path
 
 import requests
 import yaml
+from proxy_check import check_proxies
 
 SOURCES = [
     "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
@@ -51,23 +52,40 @@ def parse_uri(uri):
     if uri.startswith("vmess://"):
         token = uri[8:].split("#", 1)[0]
         data = json.loads(base64.b64decode(token + "=" * (-len(token) % 4)))
-        return {"type":"vmess", "name":urllib.parse.unquote(uri.split("#",1)[1]) if "#" in uri else data.get("ps","vmess"),
+        node = {"type":"vmess", "name":urllib.parse.unquote(uri.split("#",1)[1]) if "#" in uri else data.get("ps","vmess"),
                 "server":data["add"], "port":int(data["port"]), "uuid":data["id"],
                 "alterId":int(data.get("aid",0)), "cipher":data.get("scy","auto"),
                 "tls":data.get("tls") == "tls", "network":data.get("net","tcp")}
+        if node["network"] == "ws":
+            node["ws_path"] = data.get("path", "")
+            node["ws_host"] = data.get("host", "")
+        return node
     if uri.startswith("vless://") or uri.startswith("trojan://"):
         u = urllib.parse.urlsplit(uri)
         q = urllib.parse.parse_qs(u.query)
         kind = u.scheme
+        security = q.get("security", [""])[0]
         node = {"type":kind, "name":urllib.parse.unquote(u.fragment or kind),
-                "server":u.hostname, "port":u.port, "tls":q.get("security",[""])[0] in ("tls","reality")}
+                "server":u.hostname, "port":u.port, "tls":security in ("tls","reality")}
         if kind == "vless":
             node["uuid"] = u.username
-            if q.get("type"): node["network"] = q["type"][0]
             if q.get("flow"): node["flow"] = q["flow"][0]
         else:
             node["password"] = urllib.parse.unquote(u.username or "")
+        network = q.get("type", ["tcp"])[0]
+        if network and network != "tcp": node["network"] = network
         if q.get("sni"): node["servername"] = q["sni"][0]
+        if q.get("alpn"): node["alpn"] = q["alpn"][0].split(",")
+        if q.get("fp"): node["fingerprint"] = q["fp"][0]
+        if security == "reality":
+            node["reality"] = {"enabled": True}
+            if q.get("pbk"): node["reality"]["public_key"] = q["pbk"][0]
+            if q.get("sid"): node["reality"]["short_id"] = q["sid"][0]
+        if network == "ws":
+            node["ws_path"] = q.get("path", [""])[0]
+            node["ws_host"] = q.get("host", [""])[0]
+        if network == "grpc":
+            node["grpc_service_name"] = q.get("serviceName", [""])[0]
         return node
     if uri.startswith("ss://"):
         body, _, fragment = uri[5:].partition("#")
@@ -100,8 +118,16 @@ def singbox(n):
     if n.get("tls"):
         out["tls"] = {"enabled":True}
         if n.get("servername"): out["tls"]["server_name"] = n["servername"]
-    if n.get("network") and n["network"] != "tcp":
-        out["transport"] = {"type":n["network"]}
+        if n.get("alpn"): out["tls"]["alpn"] = n["alpn"]
+        if n.get("reality"): out["tls"]["reality"] = n["reality"]
+        if n.get("fingerprint"): out["tls"]["utls"] = {"enabled":True, "fingerprint":n["fingerprint"]}
+    if n.get("network") == "ws":
+        out["transport"] = {"type":"ws"}
+        if n.get("ws_path"): out["transport"]["path"] = n["ws_path"]
+        if n.get("ws_host"): out["transport"]["headers"] = {"Host":n["ws_host"]}
+    elif n.get("network") == "grpc":
+        out["transport"] = {"type":"grpc"}
+        if n.get("grpc_service_name"): out["transport"]["service_name"] = n["grpc_service_name"]
     return out
 
 def main():
@@ -122,17 +148,28 @@ def main():
         except Exception:
             continue
 
-    # Check independent endpoints concurrently to keep scheduled runs bounded.
-    nodes, valid_uris = [], []
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        results = pool.map(reachable, (item[0] for item in candidates))
-        for (node, uri), is_reachable in zip(candidates, results):
-            if is_reachable:
-                nodes.append(node)
-                valid_uris.append(uri)
-    if not nodes:
+    # Stage 1: TCP reachability. Stage 2: real proxy request through sing-box.
+    tcp_candidates = [(node, uri) for node, uri in candidates if reachable(node)]
+    if not tcp_candidates:
         raise RuntimeError(
             f"No TCP-reachable nodes found from {len(uris)} URI candidates; "
+            "refusing to overwrite the last published subscriptions."
+        )
+
+    # Test a rotating slice each six-hour run to bound runtime while covering the pool.
+    test_limit = min(400, len(tcp_candidates))
+    slot = int(__import__("time").time() // (6 * 3600))
+    start = (slot * test_limit) % len(tcp_candidates)
+    selected = (tcp_candidates[start:] + tcp_candidates[:start])[:test_limit]
+    proxy_results = check_proxies([singbox(node) for node, _ in selected])
+    nodes, valid_uris = [], []
+    for (node, uri), is_usable in zip(selected, proxy_results):
+        if is_usable:
+            nodes.append(node)
+            valid_uris.append(uri)
+    if not nodes:
+        raise RuntimeError(
+            f"No end-to-end proxy tests passed among {len(selected)} TCP-reachable nodes; "
             "refusing to overwrite the last published subscriptions."
         )
 
@@ -165,15 +202,19 @@ def main():
         "sources_succeeded": sum(1 for item in SOURCE_STATS if item["ok"]),
         "source_details": SOURCE_STATS,
         "fetched_uri_count": len(uris),
-        "unique_tcp_reachable_count": len(nodes),
+        "unique_tcp_reachable_count": len(tcp_candidates),
+        "proxy_tested_count": len(selected),
+        "proxy_usable_count": len(nodes),
+        "proxy_test_limit_per_run": test_limit,
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
-        "note": "TCP reachability only; not an end-to-end proxy, speed, privacy, or anonymity test."
+        "note": "Proxy-usable means a sing-box outbound passed an HTTPS request through a local SOCKS5 inbound. Tests cover a rotating slice; this is not a speed, privacy, or anonymity audit."
     }
     Path("output/manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     Path("output/status.json").write_text(json.dumps({
         "updated_at": checked_at, "status": "success",
-        "candidate_count": len(uris), "tcp_reachable_count": len(nodes),
+        "candidate_count": len(uris), "tcp_reachable_count": len(tcp_candidates),
+        "proxy_tested_count": len(selected), "proxy_usable_count": len(nodes),
         "sources_succeeded": manifest["sources_succeeded"],
         "protocol_counts": manifest["protocol_counts"]
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
