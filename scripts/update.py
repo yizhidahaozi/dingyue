@@ -465,6 +465,20 @@ def main():
            {"type":"direct","tag":"direct"}],
           "route":{"final":"节点选择"}}
     Path("output/singbox.json").write_text(json.dumps(sb, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Export v2rayNG-compatible Base64 subscriptions grouped by GeoIP country.
+    # This dedicated generated namespace leaves all existing repository files untouched.
+    country_dir = Path("output/by-country/v2ray")
+    country_dir.mkdir(parents=True, exist_ok=True)
+    country_uri_groups = {}
+    for uri, (code, _country_name) in zip(valid_uris, country_results):
+        if code and re.fullmatch(r"[A-Z]{2}", code):
+            country_uri_groups.setdefault(code, []).append(uri)
+    for old_file in country_dir.glob("*.txt"):
+        old_file.unlink()
+    for code, uris_for_country in sorted(country_uri_groups.items()):
+        country_payload = base64.b64encode("\n".join(uris_for_country).encode("utf-8")).decode("ascii") + "\n"
+        (country_dir / f"{code}.txt").write_text(country_payload, encoding="utf-8")
+
     raw = "\n".join(valid_uris).encode()
     encoded = base64.b64encode(raw).decode() + "\n"
     Path("output/all.txt").write_text(encoded, encoding="utf-8")
@@ -495,6 +509,7 @@ def main():
             "accuracy_note": "Country-level IP geolocation is approximate; VPN exit IP location may differ from provider labels."
         } if geo_url else {"status": "unavailable; country fields omitted"},
         "country_counts": country_counts,
+        "country_subscription_counts": {code: len(items) for code, items in sorted(country_uri_groups.items())},
         "country_classified_count": sum(1 for code, _ in country_results if code),
         "node_metrics": [
             {
@@ -544,6 +559,13 @@ def main():
         raise RuntimeError("Legacy V2Ray subscription alias differs from all.txt.")
     if len(decoded_uris) != len(nodes):
         raise RuntimeError("V2Ray Base64 subscription node count does not match proxy-tested nodes.")
+    for country_file in sorted(country_dir.glob("*.txt")):
+        country_decoded = base64.b64decode(country_file.read_text(encoding="utf-8").strip(), validate=True).decode("utf-8").splitlines()
+        if not country_decoded or any(uri not in valid_uris for uri in country_decoded):
+            raise RuntimeError(f"Country subscription contains invalid or untested URIs: {country_file.name}")
+        if len(country_decoded) != manifest["country_subscription_counts"].get(country_file.stem, 0):
+            raise RuntimeError(f"Country subscription count mismatch: {country_file.name}")
+    print(f"Validated {len(list(country_dir.glob('*.txt')))} country-specific v2rayNG subscriptions.")
     print(f"Validated {len(decoded_uris)} original V2Ray URIs for v2rayNG subscription output.")
     print(f"Exported {len(nodes)} TCP-reachable nodes from {len(uris)} candidates.")
 
