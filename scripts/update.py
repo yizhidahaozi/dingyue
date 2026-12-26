@@ -338,18 +338,21 @@ def main():
             "refusing to overwrite the last published subscriptions."
         )
 
-    # Spread each six-hour test batch across the full TCP-reachable pool.
-    # A contiguous slice can accidentally select one bad region of the source list
-    # and produce zero usable nodes even when healthy nodes exist elsewhere.
+    # Rotate through disjoint six-hour batches. The previous evenly-spaced
+    # sampler advanced its start by only one index per run, causing almost all
+    # 400 tested nodes to repeat. Hash-ordering by original URI makes batch
+    # membership stable when source ordering changes between runs.
     test_limit = min(400, len(tcp_candidates))
     slot = int(__import__("time").time() // (6 * 3600))
     pool_size = len(tcp_candidates)
-    start = slot % pool_size
-    if test_limit == pool_size:
-        selected = tcp_candidates
-    else:
-        selected_indices = [(start + (i * pool_size // test_limit)) % pool_size for i in range(test_limit)]
-        selected = [tcp_candidates[index] for index in selected_indices]
+    rotation_order = sorted(
+        tcp_candidates,
+        key=lambda item: __import__("hashlib").sha256(item[1].encode("utf-8")).digest(),
+    )
+    batch_count = max(1, (pool_size + test_limit - 1) // test_limit)
+    batch_index = slot % batch_count
+    batch_start = batch_index * test_limit
+    selected = rotation_order[batch_start:batch_start + test_limit]
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
     # Break down end-to-end results by protocol and retain measured HTTPS latency.
     protocol_diagnostics = {}
@@ -404,6 +407,9 @@ def main():
         "proxy_tested_count": len(selected),
         "proxy_usable_count": len(nodes),
         "proxy_test_limit_per_run": test_limit,
+        "proxy_test_rotation": "stable_uri_sha256_batches",
+        "proxy_test_batch_index": batch_index + 1,
+        "proxy_test_batch_count": batch_count,
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
         "latency_measurement": "curl HTTPS elapsed time in milliseconds, first successful endpoint; indicative only",
