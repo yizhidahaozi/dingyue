@@ -149,7 +149,9 @@ def main():
             continue
 
     # Stage 1: TCP reachability. Stage 2: real proxy request through sing-box.
-    tcp_candidates = [(node, uri) for node, uri in candidates if reachable(node)]
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        tcp_results = list(pool.map(reachable, (node for node, _ in candidates)))
+    tcp_candidates = [item for item, ok in zip(candidates, tcp_results) if ok]
     if not tcp_candidates:
         raise RuntimeError(
             f"No TCP-reachable nodes found from {len(uris)} URI candidates; "
