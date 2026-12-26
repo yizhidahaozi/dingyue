@@ -29,6 +29,63 @@ def decode_text(raw):
             pass
     return raw
 
+def fetch_freev2raynodes():
+    """Fetch the dated V2Ray TXT shards exposed by the site's daily article page."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    errors = []
+    for offset in range(3):
+        day = today - timedelta(days=offset)
+        year_month = day.strftime("%Y/%m")
+        compact = day.strftime("%Y%m%d")
+        chunks = []
+        uri_count = 0
+        files_ok = 0
+        for index in range(5):
+            url = (
+                f"https://node.freeclashnode.com/uploads/{year_month}/"
+                f"{index}-{compact}.txt"
+            )
+            try:
+                response = requests.get(url, headers=UA, timeout=20)
+                response.raise_for_status()
+                files_ok += 1
+                decoded = decode_text(response.text)
+                count = sum(
+                    decoded.count(prefix)
+                    for prefix in ("vmess://", "vless://", "trojan://", "ss://")
+                )
+                if count:
+                    chunks.append(decoded)
+                    uri_count += count
+            except Exception as exc:
+                errors.append(f"{compact} shard {index}: {str(exc)[:160]}")
+
+        if uri_count:
+            SOURCE_STATS.append({
+                "url": "https://freev2raynodes.github.io/newly-discovered-nodes/",
+                "ok": True,
+                "date": day.isoformat(),
+                "files_succeeded": files_ok,
+                "uri_count": uri_count,
+            })
+            print(
+                f"Fetched FreeVmessNode date {day.isoformat()}: "
+                f"{uri_count} URI candidates from {files_ok}/5 files"
+            )
+            return "\n".join(chunks)
+
+    SOURCE_STATS.append({
+        "url": "https://freev2raynodes.github.io/newly-discovered-nodes/",
+        "ok": False,
+        "error": ("No dated V2Ray TXT shards yielded nodes. " + "; ".join(errors))[:500],
+    })
+    print("Source skipped: FreeVmessNode: no dated V2Ray TXT shards yielded nodes")
+    return ""
+
+
 def fetch_all():
     chunks = []
     for url in SOURCES:
@@ -43,6 +100,9 @@ def fetch_all():
         except Exception as exc:
             SOURCE_STATS.append({"url": url, "ok": False, "error": str(exc)[:300]})
             print(f"Source skipped: {url}: {exc}")
+    dynamic_text = fetch_freev2raynodes()
+    if dynamic_text:
+        chunks.append(dynamic_text)
     if not any(item["ok"] for item in SOURCE_STATS):
         raise RuntimeError("All subscription sources failed; refusing to publish empty output.")
     return "\n".join(chunks)
@@ -242,7 +302,7 @@ def main():
     checked_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
     manifest = {
         "checked_at": checked_at,
-        "sources_configured": len(SOURCES),
+        "sources_configured": len(SOURCES) + 1,
         "sources_succeeded": sum(1 for item in SOURCE_STATS if item["ok"]),
         "source_details": SOURCE_STATS,
         "fetched_uri_count": len(uris),
