@@ -32,14 +32,35 @@ jobs:
         run: pip install requests pyyaml
       - name: Collect and validate nodes
         run: python scripts/update.py
+      - name: Validate publish artifacts
+        run: |
+          test -s output/clash.yaml
+          test -s output/singbox.json
+          test -s output/all.txt
+          test -s output/v2ray-base64.txt
+          test -s output/manifest.json
+          test -s output/status.json
+          python - <<'PY'
+          import json, yaml
+          with open("output/clash.yaml", encoding="utf-8") as f:
+              clash = yaml.safe_load(f)
+          with open("output/singbox.json", encoding="utf-8") as f:
+              singbox = json.load(f)
+          assert clash.get("proxies"), "Clash has no proxies"
+          assert singbox.get("outbounds"), "sing-box has no outbounds"
+          print("Publish artifacts passed structural checks.")
+          PY
       - name: Publish to subscription repository
         env:
           GH_TOKEN: ${{ secrets.OUTPUT_REPO_TOKEN }}
         run: |
           test -n "$GH_TOKEN" || { echo "::error::Add OUTPUT_REPO_TOKEN in repository Actions secrets"; exit 1; }
-          git clone "https://x-access-token:$GH_TOKEN@github.com/yizhidahaozi/free-vpn-subscriptions.git" publish
+          git clone --depth 1 --filter=blob:none --sparse "https://x-access-token:$GH_TOKEN@github.com/yizhidahaozi/free-vpn-subscriptions.git" publish
+          cd publish
+          git sparse-checkout set output
+          cd ..
           mkdir -p publish/output
-          cp -R output/. publish/output/
+          cp output/clash.yaml output/singbox.json output/all.txt output/v2ray-base64.txt output/manifest.json output/status.json publish/output/
           cd publish
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
