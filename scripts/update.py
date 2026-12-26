@@ -110,7 +110,7 @@ def fetch_clashnode():
                 page = requests.get(article_url, headers=UA, timeout=20)
                 page.raise_for_status()
                 shard_urls = list(dict.fromkeys(re.findall(
-                    r'https?://node\.clashnode\.net/uploads/\\d{4}/\\d{2}/\\d+-\\d{8}\.txt',
+                    r'https?://node\.clashnode\.net/uploads/\d{4}/\d{2}/\\d+-\d{8}\.txt',
                     page.text
                 )))
                 chunks = []
@@ -152,7 +152,7 @@ def fetch_clashfreenode():
         response = requests.get(home, headers=UA, timeout=20)
         response.raise_for_status()
         match = re.search(
-            r'https?://nodebus\.net/cfn/[A-Za-z0-9_-]+/\\d{8}-v2ray\.txt',
+            r'https?://nodebus\.net/cfn/[A-Za-z0-9_-]+/\d{8}-v2ray\.txt',
             response.text
         )
         if not match:
