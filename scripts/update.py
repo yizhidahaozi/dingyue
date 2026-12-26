@@ -240,6 +240,24 @@ def main():
     for filename in ("all.txt", "v2ray-base64.txt", "manifest.json", "status.json"):
         if not Path("output", filename).is_file() or Path("output", filename).stat().st_size == 0:
             raise RuntimeError(f"Generated artifact missing or empty: {filename}")
+
+    # v2rayNG consumes the original V2Ray share URIs in a Base64 subscription.
+    # Verify decoding and exact URI preservation before anything is published.
+    encoded_text = Path("output/all.txt").read_text(encoding="utf-8").strip()
+    try:
+        decoded_text = base64.b64decode(encoded_text, validate=True).decode("utf-8")
+    except Exception as exc:
+        raise RuntimeError(f"V2Ray Base64 subscription failed strict decoding: {exc}") from exc
+    decoded_uris = decoded_text.splitlines()
+    if decoded_uris != valid_uris:
+        raise RuntimeError("V2Ray Base64 subscription does not exactly match the proxy-tested original URIs.")
+    if any(not uri.startswith(("vmess://", "vless://", "trojan://", "ss://")) for uri in decoded_uris):
+        raise RuntimeError("V2Ray Base64 subscription contains an unsupported URI scheme.")
+    if Path("output/v2ray-base64.txt").read_bytes() != Path("output/all.txt").read_bytes():
+        raise RuntimeError("Legacy V2Ray subscription alias differs from all.txt.")
+    if len(decoded_uris) != len(nodes):
+        raise RuntimeError("V2Ray Base64 subscription node count does not match proxy-tested nodes.")
+    print(f"Validated {len(decoded_uris)} original V2Ray URIs for v2rayNG subscription output.")
     print(f"Exported {len(nodes)} TCP-reachable nodes from {len(uris)} candidates.")
 
 if __name__ == "__main__":
