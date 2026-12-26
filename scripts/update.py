@@ -112,9 +112,15 @@ def reachable(n):
 def singbox(n):
     kind = n["type"]
     out = {"type":kind, "tag":n["name"], "server":n["server"], "server_port":n["port"]}
-    for key in ("uuid","password","flow","alterId","cipher"):
-        if key in n: out[{"alterId":"alter_id"}.get(key,key)] = n[key]
-    if kind == "vmess": out["security"] = n.get("cipher","auto")
+    for key in ("uuid", "password", "flow"):
+        if key in n:
+            out[key] = n[key]
+    if kind == "vmess":
+        out["security"] = n.get("cipher", "auto")
+        out["alter_id"] = n.get("alterId", 0)
+    elif kind == "ss":
+        # sing-box names the Shadowsocks cipher field "method", not "cipher".
+        out["method"] = n["cipher"]
     if n.get("tls"):
         out["tls"] = {"enabled":True}
         if n.get("servername"): out["tls"]["server_name"] = n["servername"]
