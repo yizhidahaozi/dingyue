@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch public proxy subscriptions, keep TCP-reachable URI nodes, and export configs."""
 import base64, json, os, re, socket, urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -11,7 +12,8 @@ SOURCES = [
     "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
     "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
 ]
-TIMEOUT = 5
+TIMEOUT = 3
+MAX_WORKERS = 64
 SOURCE_STATS = []
 UA = {"User-Agent": "Mozilla/5.0 subscription-updater/1.0"}
 
@@ -105,19 +107,29 @@ def singbox(n):
 def main():
     text = fetch_all()
     uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+", text)
-    nodes, valid_uris, seen = [], [], set()
+    candidates, seen = [], set()
     for uri in uris:
+        clean_uri = uri.rstrip(",;")
         try:
-            n = parse_uri(uri.rstrip(",;"))
-            if not n or not n.get("server") or not n.get("port"): continue
+            n = parse_uri(clean_uri)
+            if not n or not n.get("server") or not n.get("port"):
+                continue
             key = (n["type"], n["server"], n["port"], n.get("uuid") or n.get("password") or "")
-            if key in seen: continue
+            if key in seen:
+                continue
             seen.add(key)
-            if reachable(n):
-                nodes.append(n)
-                valid_uris.append(uri.rstrip(",;"))
+            candidates.append((n, clean_uri))
         except Exception:
             continue
+
+    # Check independent endpoints concurrently to keep scheduled runs bounded.
+    nodes, valid_uris = [], []
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        results = pool.map(reachable, (item[0] for item in candidates))
+        for (node, uri), is_reachable in zip(candidates, results):
+            if is_reachable:
+                nodes.append(node)
+                valid_uris.append(uri)
     if not nodes:
         raise RuntimeError(
             f"No TCP-reachable nodes found from {len(uris)} URI candidates; "
