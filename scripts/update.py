@@ -389,21 +389,53 @@ def main():
             "refusing to overwrite the last published subscriptions."
         )
 
-    # Rotate through disjoint six-hour batches. The previous evenly-spaced
-    # sampler advanced its start by only one index per run, causing almost all
-    # 400 tested nodes to repeat. Hash-ordering by original URI makes batch
-    # membership stable when source ordering changes between runs.
+    # Load GeoIP before sampling so Japan candidates receive a guaranteed
+    # testing quota on every run. Only literal IP endpoints are geolocated at
+    # this stage to avoid thousands of blocking DNS lookups; tested hostnames
+    # are classified normally below.
+    geo_reader, geo_path, geo_url = load_geoip_reader()
+    geo_cache = {}
+    tcp_country_codes = {}
+    if geo_reader:
+        for node, _uri in tcp_candidates:
+            server = node["server"]
+            try:
+                ipaddress.ip_address(server)
+            except ValueError:
+                continue
+            code, _name = lookup_country(geo_reader, server, geo_cache)
+            if code:
+                tcp_country_codes[id(node)] = code
+
+    # Reserve up to 100 of the 400 proxy tests for Japan endpoints on every
+    # six-hour run. Remaining capacity rotates across all non-Japan candidates.
+    # If Japan has more than 100 candidates, its own hash-stable batches rotate.
     test_limit = min(400, len(tcp_candidates))
+    jp_priority_limit = min(100, test_limit)
+    jp_candidates = [item for item in tcp_candidates if tcp_country_codes.get(id(item[0])) == "JP"]
+    other_candidates = [item for item in tcp_candidates if tcp_country_codes.get(id(item[0])) != "JP"]
     slot = int(__import__("time").time() // (6 * 3600))
-    pool_size = len(tcp_candidates)
-    rotation_order = sorted(
-        tcp_candidates,
-        key=lambda item: __import__("hashlib").sha256(item[1].encode("utf-8")).digest(),
-    )
-    batch_count = max(1, (pool_size + test_limit - 1) // test_limit)
+    hash_key = lambda item: __import__("hashlib").sha256(item[1].encode("utf-8")).digest()
+    jp_order = sorted(jp_candidates, key=hash_key)
+    if len(jp_order) > jp_priority_limit:
+        jp_start = (slot * jp_priority_limit) % len(jp_order)
+        jp_selected = (jp_order + jp_order)[jp_start:jp_start + jp_priority_limit]
+    else:
+        jp_selected = jp_order
+    remaining_limit = test_limit - len(jp_selected)
+    other_order = sorted(other_candidates, key=hash_key)
+    batch_count = max(1, (len(other_order) + max(1, remaining_limit) - 1) // max(1, remaining_limit))
     batch_index = slot % batch_count
-    batch_start = batch_index * test_limit
-    selected = rotation_order[batch_start:batch_start + test_limit]
+    batch_start = batch_index * remaining_limit if remaining_limit else 0
+    general_selected = other_order[batch_start:batch_start + remaining_limit] if remaining_limit else []
+    selected = jp_selected + general_selected
+    print("Japan priority sampling: " + json.dumps({
+        "jp_candidates": len(jp_candidates),
+        "jp_selected": len(jp_selected),
+        "jp_test_limit": jp_priority_limit,
+        "general_selected": len(general_selected),
+        "general_batch": f"{batch_index + 1}/{batch_count}",
+    }, ensure_ascii=False, sort_keys=True))
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
     # Break down end-to-end results by protocol and retain measured HTTPS latency.
     protocol_diagnostics = {}
@@ -426,9 +458,7 @@ def main():
         )
 
     # Country labels are derived from the node endpoint IP, never from user-supplied
-    # node names. GeoIP is supplemental metadata; its outage must not block publishing.
-    geo_reader, geo_path, geo_url = load_geoip_reader()
-    geo_cache = {}
+    # node names. Reuse the GeoIP reader/cache loaded for Japan-aware sampling.
     country_results = [lookup_country(geo_reader, n["server"], geo_cache) for n in nodes]
     if geo_reader:
         geo_reader.close()
@@ -497,6 +527,9 @@ def main():
         "proxy_test_rotation": "stable_uri_sha256_batches",
         "proxy_test_batch_index": batch_index + 1,
         "proxy_test_batch_count": batch_count,
+        "jp_priority_candidate_count": len(jp_candidates),
+        "jp_priority_tested_count": len(jp_selected),
+        "jp_priority_test_limit": jp_priority_limit,
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
         "latency_measurement": "curl HTTPS elapsed time in milliseconds, first successful endpoint; indicative only",
