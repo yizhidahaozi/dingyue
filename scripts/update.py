@@ -33,7 +33,7 @@ def fetch_all():
             response = requests.get(url, headers=UA, timeout=20)
             response.raise_for_status()
             decoded = decode_text(response.text)
-            count = len(re.findall(r"(?:vmess|vless|trojan|ss)://[^\\s<>\\\"']+", decoded))
+            count = sum(decoded.count(prefix) for prefix in ("vmess://", "vless://", "trojan://", "ss://"))
             chunks.append(decoded)
             SOURCE_STATS.append({"url": url, "ok": True, "bytes": len(response.content), "uri_count": count})
             print(f"Fetched {url}: {count} URI candidates")
