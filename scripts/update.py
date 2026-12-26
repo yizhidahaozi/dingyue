@@ -189,6 +189,13 @@ def main():
     start = (slot * test_limit) % len(tcp_candidates)
     selected = (tcp_candidates[start:] + tcp_candidates[:start])[:test_limit]
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
+    # Break down end-to-end results by protocol to isolate parser/outbound regressions.
+    protocol_diagnostics = {}
+    for (node, _), is_usable in zip(selected, proxy_results):
+        item = protocol_diagnostics.setdefault(node["type"], {"tested": 0, "usable": 0})
+        item["tested"] += 1
+        item["usable"] += int(is_usable)
+    print("Proxy test protocol diagnostics: " + json.dumps(protocol_diagnostics, ensure_ascii=False, sort_keys=True))
     nodes, valid_uris = [], []
     for (node, uri), is_usable in zip(selected, proxy_results):
         if is_usable:
