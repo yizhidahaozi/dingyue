@@ -12,6 +12,7 @@ SOURCES = [
     "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
 ]
 TIMEOUT = 5
+SOURCE_STATS = []
 UA = {"User-Agent": "Mozilla/5.0 subscription-updater/1.0"}
 
 def decode_text(raw):
@@ -31,10 +32,16 @@ def fetch_all():
         try:
             response = requests.get(url, headers=UA, timeout=20)
             response.raise_for_status()
-            chunks.append(decode_text(response.text))
-            print(f"Fetched {url}")
+            decoded = decode_text(response.text)
+            count = len(re.findall(r"(?:vmess|vless|trojan|ss)://[^\\s<>\\\"']+", decoded))
+            chunks.append(decoded)
+            SOURCE_STATS.append({"url": url, "ok": True, "bytes": len(response.content), "uri_count": count})
+            print(f"Fetched {url}: {count} URI candidates")
         except Exception as exc:
+            SOURCE_STATS.append({"url": url, "ok": False, "error": str(exc)[:300]})
             print(f"Source skipped: {url}: {exc}")
+    if not any(item["ok"] for item in SOURCE_STATS):
+        raise RuntimeError("All subscription sources failed; refusing to publish empty output.")
     return "\n".join(chunks)
 
 def parse_uri(uri):
@@ -111,6 +118,12 @@ def main():
                 valid_uris.append(uri.rstrip(",;"))
         except Exception:
             continue
+    if not nodes:
+        raise RuntimeError(
+            f"No TCP-reachable nodes found from {len(uris)} URI candidates; "
+            "refusing to overwrite the last published subscriptions."
+        )
+
     Path("output").mkdir(exist_ok=True)
     proxies = []
     for n in nodes:
@@ -130,12 +143,40 @@ def main():
           "route":{"final":"节点选择"}}
     Path("output/singbox.json").write_text(json.dumps(sb, ensure_ascii=False, indent=2), encoding="utf-8")
     raw = "\n".join(valid_uris).encode()
-    Path("output/all.txt").write_text(base64.b64encode(raw).decode() + "\n", encoding="utf-8")
-    Path("output/manifest.json").write_text(json.dumps({
-        "checked_at":__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
-        "sources":len(SOURCES), "fetched_uri_count":len(uris), "tcp_reachable_count":len(nodes),
-        "note":"TCP reachability only; not an end-to-end proxy or anonymity test."
-    }, indent=2), encoding="utf-8")
+    encoded = base64.b64encode(raw).decode() + "\n"
+    Path("output/all.txt").write_text(encoded, encoding="utf-8")
+    Path("output/v2ray-base64.txt").write_text(encoded, encoding="utf-8")
+    checked_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    manifest = {
+        "checked_at": checked_at,
+        "sources_configured": len(SOURCES),
+        "sources_succeeded": sum(1 for item in SOURCE_STATS if item["ok"]),
+        "source_details": SOURCE_STATS,
+        "fetched_uri_count": len(uris),
+        "unique_tcp_reachable_count": len(nodes),
+        "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
+                            for kind in ("vmess", "vless", "trojan", "ss")},
+        "note": "TCP reachability only; not an end-to-end proxy, speed, privacy, or anonymity test."
+    }
+    Path("output/manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    Path("output/status.json").write_text(json.dumps({
+        "updated_at": checked_at, "status": "success",
+        "candidate_count": len(uris), "tcp_reachable_count": len(nodes),
+        "sources_succeeded": manifest["sources_succeeded"],
+        "protocol_counts": manifest["protocol_counts"]
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    with open("output/clash.yaml", encoding="utf-8") as handle:
+        checked_clash = yaml.safe_load(handle)
+    with open("output/singbox.json", encoding="utf-8") as handle:
+        checked_singbox = json.load(handle)
+    if not checked_clash or len(checked_clash.get("proxies", [])) != len(nodes):
+        raise RuntimeError("Generated Clash config failed structural validation.")
+    if not checked_singbox or len(checked_singbox.get("outbounds", [])) < len(nodes):
+        raise RuntimeError("Generated sing-box config failed structural validation.")
+    for filename in ("all.txt", "v2ray-base64.txt", "manifest.json", "status.json"):
+        if not Path("output", filename).is_file() or Path("output", filename).stat().st_size == 0:
+            raise RuntimeError(f"Generated artifact missing or empty: {filename}")
     print(f"Exported {len(nodes)} TCP-reachable nodes from {len(uris)} candidates.")
 
 if __name__ == "__main__":
