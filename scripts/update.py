@@ -98,7 +98,7 @@ def singbox(n):
 def main():
     text = fetch_all()
     uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+", text)
-    nodes, seen = [], set()
+    nodes, valid_uris, seen = [], [], set()
     for uri in uris:
         try:
             n = parse_uri(uri.rstrip(",;"))
@@ -106,7 +106,7 @@ def main():
             key = (n["type"], n["server"], n["port"], n.get("uuid") or n.get("password") or "")
             if key in seen: continue
             seen.add(key)
-            if reachable(n): nodes.append(n)
+            if reachable(n):\n                nodes.append(n)\n                valid_uris.append(uri.rstrip(",;"))
         except Exception:
             continue
     Path("output").mkdir(exist_ok=True)
