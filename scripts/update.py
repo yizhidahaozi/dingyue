@@ -7,6 +7,7 @@ from pathlib import Path
 import requests
 import yaml
 from proxy_check import check_proxies
+from node_history import update_node_history
 
 SOURCES = [
     "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
@@ -701,6 +702,19 @@ def main():
     measured.sort(key=lambda item: item[2] if item[2] is not None else float("inf"))
     nodes = [node for node, _, _ in measured]
     valid_uris = [uri for _, uri, _ in measured]
+    history, stable_uris, stability_summary = update_node_history(selected, proxy_results)
+    if history is not None:
+        Path("output/node-history.json").write_text(
+            json.dumps(history, ensure_ascii=False, separators=(",", ":")) + "\\n",
+            encoding="utf-8",
+        )
+        stable_set = set(stable_uris)
+        stable_ordered = [uri for uri in valid_uris if uri in stable_set]
+        if stable_ordered:
+            stable_payload = base64.b64encode("\\n".join(stable_ordered).encode("utf-8")).decode("ascii") + "\\n"
+            Path("output/stable.txt").write_text(stable_payload, encoding="utf-8")
+        else:
+            Path("output/stable.txt").unlink(missing_ok=True)
     if not nodes:
         raise RuntimeError(
             f"No end-to-end proxy tests passed among {len(selected)} TCP-reachable nodes; "
@@ -801,6 +815,7 @@ def main():
         "country_counts": country_counts,
         "country_subscription_counts": {code: len(items) for code, items in sorted(country_uri_groups.items())},
         "country_classified_count": sum(1 for code, _ in country_results if code),
+        "stability_tracking": stability_summary,
         "node_metrics": [
             {
                 "name": n["name"], "protocol": n["type"], "server": n["server"],
@@ -829,6 +844,18 @@ def main():
         raise RuntimeError("Generated Clash config failed structural validation.")
     if not checked_singbox or len(checked_singbox.get("outbounds", [])) < len(nodes):
         raise RuntimeError("Generated sing-box config failed structural validation.")
+    if Path("output/node-history.json").is_file():
+        with open("output/node-history.json", encoding="utf-8") as handle:
+            history_check = json.load(handle)
+        if history_check.get("schema_version") != 1 or not isinstance(history_check.get("nodes"), dict):
+            raise RuntimeError("Node history artifact failed structural validation.")
+    if Path("output/stable.txt").is_file():
+        stable_text = Path("output/stable.txt").read_text(encoding="utf-8").strip()
+        stable_uris = base64.b64decode(stable_text, validate=True).decode("utf-8").splitlines()
+        if not stable_uris or any(uri not in valid_uris for uri in stable_uris):
+            raise RuntimeError("Stable subscription contains a URI not currently proxy-tested.")
+        if len(stable_uris) != manifest["stability_tracking"].get("stable_subscription_count", 0):
+            raise RuntimeError("Stable subscription count does not match manifest.")
     for filename in ("all.txt", "v2ray-base64.txt", "manifest.json", "status.json"):
         if not Path("output", filename).is_file() or Path("output", filename).stat().st_size == 0:
             raise RuntimeError(f"Generated artifact missing or empty: {filename}")
