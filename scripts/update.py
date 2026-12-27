@@ -323,20 +323,12 @@ def main():
             if not n or not n.get("server") or not n.get("port"):
                 continue
             parsed_config_count += 1
-            # Keep distinct configurations on the same endpoint. Include every
-            # parsed connection parameter, notably VMess alterId, in identity.
-            reality = n.get("reality", {})
-            key = (
-                n["type"], str(n["server"]).lower(), int(n["port"]),
-                n.get("uuid", ""), n.get("password", ""),
-                n.get("cipher", ""), n.get("alterId", 0),
-                n.get("network", "tcp"), n.get("tls", False),
-                n.get("servername", ""), n.get("flow", ""),
-                n.get("ws_path", ""), n.get("ws_host", ""),
-                n.get("grpc_service_name", ""), n.get("fingerprint", ""),
-                tuple(n.get("alpn", [])),
-                reality.get("enabled", False),
-                reality.get("public_key", ""), reality.get("short_id", ""),
+            # Canonicalize every parsed connection field except the display
+            # name. This automatically includes newly supported protocol
+            # parameters and prevents incomplete hand-maintained fingerprints.
+            identity = {field: value for field, value in n.items() if field != "name"}
+            key = json.dumps(
+                identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
             if key in seen:
                 continue
