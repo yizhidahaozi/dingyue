@@ -166,8 +166,14 @@ def parse_uri(uri):
         q = urllib.parse.parse_qs(u.query)
         kind = u.scheme
         security = q.get("security", [""])[0]
+        try:
+            server, port = u.hostname, u.port
+        except ValueError as exc:
+            raise ValueError(f"Invalid {kind} server port") from exc
+        if not server or port is None:
+            raise ValueError(f"Invalid {kind} URI: server and port are required")
         node = {"type":kind, "name":urllib.parse.unquote(u.fragment or kind),
-                "server":u.hostname, "port":u.port, "tls":security in ("tls","reality")}
+                "server":server, "port":port, "tls":security in ("tls","reality")}
         if kind == "vless":
             node["uuid"] = urllib.parse.unquote(u.username or "")
             if q.get("flow"): node["flow"] = q["flow"][0]
