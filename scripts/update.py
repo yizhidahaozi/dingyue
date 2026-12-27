@@ -344,15 +344,15 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
             if tag in ("script", "style"):
                 self.skip_depth += 1
             if tag == "br" or tag in ("p", "div"):
-                self.parts.append("\\n")
+                self.parts.append("\n")
         def handle_endtag(self, tag):
             if tag in ("script", "style") and self.skip_depth:
                 self.skip_depth -= 1
             if tag in ("p", "div"):
-                self.parts.append("\\n")
+                self.parts.append("\n")
         def handle_data(self, data):
             if not self.skip_depth:
-                self.parts.append(data)
+                self.parts.append("\n")
 
     base = f"https://t.me/s/{channel}"
     collected = []
@@ -367,7 +367,7 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
             response.raise_for_status()
             html = response.text
             pages_ok += 1
-            post_ids = re.findall(r'data-post=["\\']' + re.escape(channel) + r'/(d+)["\\']', html)
+            post_ids = re.findall(r"""data-post=["']""" + re.escape(channel) + r"""/(\d+)["']""", html)
             for post_id in post_ids:
                 if post_id in seen_posts:
                     continue
