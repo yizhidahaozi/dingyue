@@ -16,6 +16,24 @@ MIN_CHECKS = 2
 MIN_SUCCESS_RATE = 0.80
 
 
+
+
+def summarize_country_test_results(records):
+    """Summarize this run's final proxy-test outcomes by GeoIP country."""
+    summary = {}
+    for record in records:
+        code = record.get("country_code") or "unknown"
+        item = summary.setdefault(code, {"tested": 0, "usable": 0, "repeat_tested": 0, "repeat_usable": 0})
+        item["tested"] += 1
+        item["usable"] += int(bool(record.get("usable")))
+        if record.get("repeat_tested"):
+            item["repeat_tested"] += 1
+            item["repeat_usable"] += int(bool(record.get("repeat_usable")))
+    for item in summary.values():
+        item["success_rate"] = round(item["usable"] / item["tested"], 4) if item["tested"] else None
+    return dict(sorted(summary.items()))
+
+
 def load_node_history():
     """Load prior history once so sampling and updates use the same snapshot."""
     try:

@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from node_history import node_history_id, rank_by_test_need, update_node_history
+from node_history import node_history_id, rank_by_test_need, summarize_country_test_results, update_node_history
 
 
 class NodeHistorySelectionTests(unittest.TestCase):
@@ -72,6 +72,21 @@ class NodeHistorySelectionTests(unittest.TestCase):
         metrics = history["nodes"][node_history_id(node, uri)]["metrics"]
         self.assertEqual(metrics["quality_confidence"], 0.333)
         self.assertLess(metrics["quality_score"], 35.0)
+
+    def test_country_test_summary_tracks_success_and_japan_retests(self):
+        summary = summarize_country_test_results([
+            {"country_code": "JP", "usable": True, "repeat_tested": True, "repeat_usable": True},
+            {"country_code": "JP", "usable": False, "repeat_tested": True, "repeat_usable": False},
+            {"country_code": "US", "usable": True},
+            {"country_code": None, "usable": False},
+        ])
+        self.assertEqual(summary["JP"]["tested"], 2)
+        self.assertEqual(summary["JP"]["usable"], 1)
+        self.assertEqual(summary["JP"]["repeat_tested"], 2)
+        self.assertEqual(summary["JP"]["repeat_usable"], 1)
+        self.assertEqual(summary["JP"]["success_rate"], 0.5)
+        self.assertEqual(summary["US"]["success_rate"], 1.0)
+        self.assertEqual(summary["unknown"]["tested"], 1)
 
     def test_display_name_does_not_change_history_identity(self):
         first = {"type": "vless", "server": "example.com", "port": 443, "uuid": "id", "name": "old"}

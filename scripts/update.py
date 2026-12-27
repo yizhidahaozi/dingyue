@@ -8,7 +8,7 @@ import requests
 import yaml
 from proxy_check import check_proxies
 from collectors.telegram import fetch_public_channel as fetch_telegram_public_channel
-from node_history import update_node_history
+from node_history import update_node_history, summarize_country_test_results
 from source_registry import (
     CORE_SUBSCRIPTION_URLS, WEBSITE_PAGE_SOURCES,
     TELEGRAM_PUBLIC_CHANNELS, DYNAMIC_FILE_SOURCE_DOMAINS,
@@ -470,6 +470,17 @@ def main():
         "repeat_tested": len(jp_indices),
         "required_successes": 2
     }, ensure_ascii=False, sort_keys=True))
+    jp_repeat_by_index = {index: result for index, result in zip(jp_indices, jp_repeat_results)}
+    country_test_diagnostics = summarize_country_test_results([
+        {
+            "country_code": tcp_country_codes.get(id(node)),
+            "usable": ok,
+            "repeat_tested": index in jp_repeat_by_index,
+            "repeat_usable": jp_repeat_by_index.get(index, (False, None))[0],
+        }
+        for index, ((node, _uri), (ok, _latency)) in enumerate(zip(selected, proxy_results))
+    ])
+    print("Proxy test country diagnostics: " + json.dumps(country_test_diagnostics, ensure_ascii=False, sort_keys=True))
     # Break down end-to-end results by protocol and retain measured HTTPS latency.
     protocol_diagnostics = {}
     measured = []
@@ -653,6 +664,7 @@ def main():
         "jp_priority_test_limit": jp_priority_limit,
         "jp_repeat_tested_count": len(jp_indices),
         "jp_repeat_usable_count": jp_repeat_ok,
+        "proxy_test_country_diagnostics": country_test_diagnostics,
         "dns_hostname_candidate_count": len(hostname_nodes) if geo_reader else 0,
         "dns_hostname_tested_count": len(dns_selected_hosts),
         "dns_hostname_batch_index": dns_batch_index + 1,
