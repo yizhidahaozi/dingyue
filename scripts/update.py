@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fetch public proxy subscriptions, keep TCP-reachable URI nodes, and export configs."""
-import base64, gzip, ipaddress, json, os, re, socket, tempfile, urllib.parse
+import base64, gzip, ipaddress, json, os, re, socket, subprocess, tempfile, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -348,6 +348,30 @@ def lookup_country(reader, server, cache):
             cache[server] = (None, None)
     return cache[server]
 
+def resolve_public_ipv4(server, timeout=2):
+    """Resolve a hostname with a hard subprocess timeout; return sorted public IPv4s."""
+    try:
+        result = subprocess.run(
+            ["getent", "ahostsv4", server],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, timeout=timeout, check=False,
+        )
+        addresses = set()
+        if result.returncode == 0:
+            for line in result.stdout.splitlines():
+                fields = line.split()
+                if not fields:
+                    continue
+                try:
+                    address = ipaddress.ip_address(fields[0])
+                    if address.version == 4 and address.is_global:
+                        addresses.add(str(address))
+                except ValueError:
+                    continue
+        return sorted(addresses)
+    except (OSError, subprocess.SubprocessError):
+        return []
+
 
 def main():
     text = fetch_all()
@@ -389,23 +413,49 @@ def main():
             "refusing to overwrite the last published subscriptions."
         )
 
-    # Load GeoIP before sampling so Japan candidates receive a guaranteed
-    # testing quota on every run. Only literal IP endpoints are geolocated at
-    # this stage to avoid thousands of blocking DNS lookups; tested hostnames
-    # are classified normally below.
+    # Load GeoIP before sampling. Literal IPs are classified directly; a bounded,
+    # rotating set of hostnames is resolved with a hard subprocess timeout so
+    # domain-based Japanese endpoints are not systematically omitted.
     geo_reader, geo_path, geo_url = load_geoip_reader()
     geo_cache = {}
     tcp_country_codes = {}
+    slot = int(__import__("time").time() // (6 * 3600))
     if geo_reader:
+        hostname_nodes = {}
         for node, _uri in tcp_candidates:
             server = node["server"]
             try:
                 ipaddress.ip_address(server)
+                code, _name = lookup_country(geo_reader, server, geo_cache)
+                if code:
+                    tcp_country_codes[id(node)] = code
             except ValueError:
-                continue
-            code, _name = lookup_country(geo_reader, server, geo_cache)
-            if code:
-                tcp_country_codes[id(node)] = code
+                hostname_nodes.setdefault(server, node)
+        dns_host_limit = 500
+        host_order = sorted(hostname_nodes, key=lambda host: __import__("hashlib").sha256(host.encode("utf-8")).digest())
+        dns_batch_count = max(1, (len(host_order) + dns_host_limit - 1) // dns_host_limit)
+        dns_batch_index = slot % dns_batch_count
+        dns_start = dns_batch_index * dns_host_limit
+        dns_selected_hosts = host_order[dns_start:dns_start + dns_host_limit]
+        def classify_hostname(host):
+            addresses = resolve_public_ipv4(host)
+            found = []
+            for address in addresses:
+                code, _name = lookup_country(geo_reader, address, geo_cache)
+                if code:
+                    found.append(code)
+            return host, ("JP" if "JP" in found else (found[0] if found else None))
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            for host, code in pool.map(classify_hostname, dns_selected_hosts):
+                if code:
+                    for node, _uri in tcp_candidates:
+                        if node["server"] == host:
+                            tcp_country_codes[id(node)] = code
+    else:
+        dns_host_limit = 500
+        dns_batch_count = 1
+        dns_batch_index = 0
+        dns_selected_hosts = []
 
     # Reserve up to 100 of the 400 proxy tests for Japan endpoints on every
     # six-hour run. Remaining capacity rotates across all non-Japan candidates.
@@ -414,7 +464,6 @@ def main():
     jp_priority_limit = min(100, test_limit)
     jp_candidates = [item for item in tcp_candidates if tcp_country_codes.get(id(item[0])) == "JP"]
     other_candidates = [item for item in tcp_candidates if tcp_country_codes.get(id(item[0])) != "JP"]
-    slot = int(__import__("time").time() // (6 * 3600))
     hash_key = lambda item: __import__("hashlib").sha256(item[1].encode("utf-8")).digest()
     jp_order = sorted(jp_candidates, key=hash_key)
     if len(jp_order) > jp_priority_limit:
@@ -437,6 +486,29 @@ def main():
         "general_batch": f"{batch_index + 1}/{batch_count}",
     }, ensure_ascii=False, sort_keys=True))
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
+    # Independently re-test first-pass Japanese successes. Only retain JP nodes
+    # that pass both rounds; use the median of the two request latencies.
+    jp_indices = [
+        index for index, ((node, _uri), (ok, _latency)) in enumerate(zip(selected, proxy_results))
+        if tcp_country_codes.get(id(node)) == "JP" and ok
+    ]
+    jp_repeat_results = check_proxies([singbox(selected[index][0]) for index in jp_indices]) if jp_indices else []
+    jp_repeat_ok = 0
+    for index, (repeat_ok, repeat_latency) in zip(jp_indices, jp_repeat_results):
+        first_ok, first_latency = proxy_results[index]
+        if repeat_ok:
+            jp_repeat_ok += 1
+            samples = sorted(value for value in (first_latency, repeat_latency) if value is not None)
+            combined_latency = round(samples[len(samples) // 2], 1) if samples else None
+            proxy_results[index] = (True, combined_latency)
+        else:
+            proxy_results[index] = (False, None)
+    print("Japan stability verification: " + json.dumps({
+        "first_pass_jp": len(jp_indices),
+        "repeat_pass_jp": jp_repeat_ok,
+        "repeat_tested": len(jp_indices),
+        "required_successes": 2
+    }, ensure_ascii=False, sort_keys=True))
     # Break down end-to-end results by protocol and retain measured HTTPS latency.
     protocol_diagnostics = {}
     measured = []
@@ -530,9 +602,16 @@ def main():
         "jp_priority_candidate_count": len(jp_candidates),
         "jp_priority_tested_count": len(jp_selected),
         "jp_priority_test_limit": jp_priority_limit,
+        "jp_repeat_tested_count": len(jp_indices),
+        "jp_repeat_usable_count": jp_repeat_ok,
+        "dns_hostname_candidate_count": len(hostname_nodes) if geo_reader else 0,
+        "dns_hostname_tested_count": len(dns_selected_hosts),
+        "dns_hostname_batch_index": dns_batch_index + 1,
+        "dns_hostname_batch_count": dns_batch_count,
+        "dns_hostname_batch_limit": dns_host_limit,
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
-        "latency_measurement": "curl HTTPS elapsed time in milliseconds, first successful endpoint; indicative only",
+        "latency_measurement": "curl HTTPS elapsed time in milliseconds; Japanese nodes require two successful independent checks and report the median; indicative only",
         "geoip_source": {
             "name": "DB-IP IP to Country Lite",
             "url": "https://db-ip.com/db/download/ip-to-country-lite",
@@ -553,7 +632,7 @@ def main():
             }
             for i, (n, _, latency) in enumerate(measured)
         ],
-        "note": "Proxy-usable means a sing-box outbound passed an HTTPS request through a local SOCKS5 inbound. Latency is a single successful HTTPS request, not a sustained speed test. Tests cover a rotating slice; this is not a privacy or anonymity audit."
+        "note": "Proxy-usable means a sing-box outbound passed HTTPS checks through a local SOCKS5 inbound. Japanese nodes must pass two independent checks; other nodes pass one. Latency is not a sustained speed test. Tests cover a rotating slice; this is not a privacy or anonymity audit."
     }
     Path("output/manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     Path("output/status.json").write_text(json.dumps({
