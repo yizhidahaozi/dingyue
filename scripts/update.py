@@ -298,22 +298,31 @@ def fetch_sfdr_daily():
     # These are distinct source formats. Record availability, but do not feed
     # Clash YAML or sing-box JSON through the V2Ray URI parser.
     for suffix, group in ((".yaml", "sfdr_clash_yaml"), (".json", "sfdr_singbox_json")):
-        day = today
-        stamp = day.strftime("%Y%m%d")
-        url = f"https://sfdr.zaixianyouxi.dpdns.org/uploads/{day:%Y/%m}/{stamp}{suffix}"
-        try:
-            response = requests.get(url, headers=UA, timeout=15)
-            response.raise_for_status()
-            SOURCE_STATS.append({
-                "group": group, "url": url, "ok": True,
-                "bytes": len(response.content), "uri_count": 0,
-                "ingested": False,
-                "note": "Fetched as a separate config format; not converted into original V2Ray share URIs.",
-            })
-            print(f"Fetched [{group}] config reference: {len(response.content)} bytes (not converted)")
-        except Exception as exc:
-            SOURCE_STATS.append({"group": group, "url": url, "ok": False, "error": str(exc)[:200]})
-            print(f"Source skipped [{group}] {url}: {exc}")
+        found_config = False
+        last_url = None
+        last_error = None
+        for offset in range(3):
+            day = today - timedelta(days=offset)
+            stamp = day.strftime("%Y%m%d")
+            url = f"https://sfdr.zaixianyouxi.dpdns.org/uploads/{day:%Y/%m}/{stamp}{suffix}"
+            last_url = url
+            try:
+                response = requests.get(url, headers=UA, timeout=15)
+                response.raise_for_status()
+                SOURCE_STATS.append({
+                    "group": group, "url": url, "ok": True,
+                    "bytes": len(response.content), "uri_count": 0,
+                    "ingested": False,
+                    "note": "Fetched as a separate config format; not converted into original V2Ray share URIs.",
+                })
+                print(f"Fetched [{group}] config reference: {len(response.content)} bytes (not converted)")
+                found_config = True
+                break
+            except Exception as exc:
+                last_error = str(exc)[:200]
+        if not found_config:
+            SOURCE_STATS.append({"group": group, "url": last_url, "ok": False, "error": last_error})
+            print(f"Source skipped [{group}] {last_url}: {last_error}")
     return "\n".join(chunks)
 
 
