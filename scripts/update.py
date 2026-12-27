@@ -8,15 +8,11 @@ import requests
 import yaml
 from proxy_check import check_proxies
 from node_history import update_node_history
+from source_registry import (
+    CORE_SUBSCRIPTION_URLS, WEBSITE_PAGE_SOURCES,
+    TELEGRAM_PUBLIC_CHANNELS, DYNAMIC_FILE_SOURCE_DOMAINS,
+)
 
-SOURCES = [
-    "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
-    "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
-    "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
-    # Supplementary public Gist Base64 feed; only supported V2Ray URI schemes
-    # are parsed, and every imported node must pass the same TCP + proxy checks.
-    "https://gist.githubusercontent.com/shuaidaoya/9e5cf2749c0ce79932dd9229d9b4162b/raw/base64.txt",
-]
 TIMEOUT = 3
 MAX_WORKERS = 64
 SOURCE_STATS = []
@@ -419,7 +415,7 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
 def fetch_all():
     chunks = []
     # Existing maintained URI feeds.
-    for url in SOURCES:
+    for url in CORE_SUBSCRIPTION_URLS:
         try:
             response = requests.get(url, headers=UA, timeout=20)
             response.raise_for_status()
@@ -446,35 +442,12 @@ def fetch_all():
 
     # Websites are kept as independent source groups. Their pages are queried
     # each run so rotating daily links are not hard-coded.
-    page_sources = [
-        ("zhaotizi_freeclash", "https://freeclash.zhaotizi.best/nodes", 8, True),
-        ("jichangfast_public_sources", "https://jichangfast.com/free-nodes/", 8, False),
-        ("jiedianleida_site", "https://jiedianleida.com/", 6, False),
-        ("clashmint_site", "https://clashmint.com/", 6, False),
-    ]
-    for group, homepage, limit, article_mode in page_sources:
+    for group, homepage, limit, article_mode in WEBSITE_PAGE_SOURCES:
         found = _fetch_page_discovered(group, homepage, limit, article_mode)
         if found:
             chunks.append(found)
 
-    telegram_channels = [
-        "freeVPNjd",
-        "clashv8",
-        "v6165",
-        "j5257",
-        "mfjdfx6",
-        "fxfxfxfxf66",
-        "hgwzcd",
-        "ProxyMTProting",
-        "jisou_mfdl_dnyxw_TGdl",
-        "hymfdl",
-        "hymfdl1",
-        "gaosudaili188",
-        "oneproxy_top",
-        "VPNProxyFree67",
-        "xsygsdl",
-    ]
-    for telegram_channel in telegram_channels:
+    for telegram_channel in TELEGRAM_PUBLIC_CHANNELS:
         telegram_text = fetch_telegram_public_channel(telegram_channel, max_pages=4)
         if telegram_text:
             chunks.append(telegram_text)
@@ -935,7 +908,7 @@ def main():
             source["category"] = "配置参考"
         elif group in dynamic_file_groups or any(
             domain in source.get("url", "")
-            for domain in ("freev2raynodes.github.io", "clashnode.net", "clashfreenode.com")
+            for domain in DYNAMIC_FILE_SOURCE_DOMAINS
         ):
             source["category"] = "动态文件源"
         elif source.get("url", "").startswith(("http://", "https://")) and group not in ("existing_core", "zhuhaiuk_v2ray_base64", "sfdr_v2ray_txt"):
