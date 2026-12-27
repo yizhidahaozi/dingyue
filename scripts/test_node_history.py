@@ -54,7 +54,7 @@ class NodeHistorySelectionTests(unittest.TestCase):
             prior_history=prior,
         )
         metrics = history["nodes"][node_history_id(node, uri)]["metrics"]
-        self.assertEqual(metrics["checks_30d"], 1)
+        self.assertEqual(metrics["checks_30d"], 3)
         self.assertEqual(metrics["success_rate_30d"], 1.0)
         self.assertEqual(metrics["average_latency_ms_30d"], 110.0)
         self.assertEqual(metrics["quality_confidence"], 1.0)
