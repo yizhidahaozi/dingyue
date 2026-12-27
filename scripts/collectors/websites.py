@@ -8,7 +8,7 @@ def _extract_candidate_urls(html, base_url, limit=8):
     from urllib.parse import urlparse
 
     text = unescape(html)
-    raw = re.findall(r'''https?://[^\\s"'<>\\\\]+''', text, flags=re.I)
+    raw = re.findall(r'''https?://[^\s"'<>\\]+''', text, flags=re.I)
     found = []
     for item in raw:
         url = item.rstrip("),.;]")
@@ -69,7 +69,7 @@ def fetch_page_discovered(
         # Keep network fan-out bounded; the callback owns per-feed accounting.
         with ThreadPoolExecutor(max_workers=8) as pool:
             chunks = list(pool.map(lambda url: fetch_subscription(url, group), urls))
-        return "\\n".join(chunk for chunk in chunks if chunk)
+        return "\n".join(chunk for chunk in chunks if chunk)
     except Exception as exc:
         source_stats.append({"group": group, "url": homepage, "ok": False, "error": str(exc)[:240]})
         print(f"Source page skipped [{group}] {homepage}: {exc}")
