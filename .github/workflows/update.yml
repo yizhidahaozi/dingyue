@@ -76,9 +76,13 @@ jobs:
           cd ..
           mkdir -p publish/output
           cp output/clash.yaml output/singbox.json output/all.txt output/v2ray-base64.txt output/manifest.json output/status.json publish/output/
-          if [ -f output/node-history.json ]; then cp output/node-history.json publish/output/node-history.json; fi
-          rm -f publish/output/stable.txt
-          if [ -f output/stable.txt ]; then cp output/stable.txt publish/output/stable.txt; fi
+          if [ -f output/node-history.json ]; then
+            cp output/node-history.json publish/output/node-history.json
+            rm -f publish/output/stable.txt
+            if [ -f output/stable.txt ]; then cp output/stable.txt publish/output/stable.txt; fi
+          else
+            echo "Node history unavailable; preserving previously published history and stable subscription."
+          fi
           rm -rf publish/output/by-country/v2ray
           mkdir -p publish/output/by-country/v2ray
           if [ -d output/by-country/v2ray ]; then cp output/by-country/v2ray/*.txt publish/output/by-country/v2ray/; fi
