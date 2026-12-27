@@ -638,7 +638,7 @@ def resolve_public_ipv4(server, timeout=2):
 
 def main():
     text = fetch_all()
-    uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\\s<>]+", text, flags=re.I)
+    uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>]+", text, flags=re.I)
     candidates, seen = [], set()
     for uri in uris:
         clean_uri = uri.rstrip(",;")
