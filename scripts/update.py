@@ -31,152 +31,11 @@ def decode_text(raw):
             pass
     return raw
 
-def fetch_freev2raynodes():
-    """Fetch the dated V2Ray TXT shards exposed by the site's daily article page."""
-    from datetime import datetime, timedelta
-    from zoneinfo import ZoneInfo
-
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    errors = []
-    for offset in range(3):
-        day = today - timedelta(days=offset)
-        year_month = day.strftime("%Y/%m")
-        compact = day.strftime("%Y%m%d")
-        chunks = []
-        uri_count = 0
-        files_ok = 0
-        for index in range(5):
-            url = (
-                f"https://node.freeclashnode.com/uploads/{year_month}/"
-                f"{index}-{compact}.txt"
-            )
-            try:
-                response = requests.get(url, headers=UA, timeout=20)
-                response.raise_for_status()
-                files_ok += 1
-                decoded = decode_text(response.text)
-                count = sum(
-                    decoded.count(prefix)
-                    for prefix in ("vmess://", "vless://", "trojan://", "ss://")
-                )
-                if count:
-                    chunks.append(decoded)
-                    uri_count += count
-            except Exception as exc:
-                errors.append(f"{compact} shard {index}: {str(exc)[:160]}")
-
-        if uri_count:
-            SOURCE_STATS.append({
-                "url": "https://freev2raynodes.github.io/newly-discovered-nodes/",
-                "ok": True,
-                "date": day.isoformat(),
-                "files_succeeded": files_ok,
-                "uri_count": uri_count,
-            })
-            print(
-                f"Fetched FreeVmessNode date {day.isoformat()}: "
-                f"{uri_count} URI candidates from {files_ok}/5 files"
-            )
-            return "\n".join(chunks)
-
-    SOURCE_STATS.append({
-        "url": "https://freev2raynodes.github.io/newly-discovered-nodes/",
-        "ok": False,
-        "error": ("No dated V2Ray TXT shards yielded nodes. " + "; ".join(errors))[:500],
-    })
-    print("Source skipped: FreeVmessNode: no dated V2Ray TXT shards yielded nodes")
-    return ""
-
-
-def fetch_clashnode():
-    """Discover the latest dated article and fetch its V2Ray TXT shards."""
-    from html import unescape
-    from urllib.parse import urljoin
-
-    home = "https://clashnode.net/free-node/"
-    errors = []
-    try:
-        response = requests.get(home, headers=UA, timeout=20)
-        response.raise_for_status()
-        html = unescape(response.text)
-        article_paths = re.findall(
-            r'''href=["']([^"'<>]+\.htm)["']''', html, flags=re.I
-        )
-        article_urls = []
-        for path in article_paths:
-            url = urljoin(home, path)
-            if "clashnode.net/free-node/" in url and url not in article_urls:
-                article_urls.append(url)
-        for article_url in article_urls[:5]:
-            try:
-                page = requests.get(article_url, headers=UA, timeout=20)
-                page.raise_for_status()
-                shard_urls = list(dict.fromkeys(re.findall(
-                    r'https?://node\.clashnode\.net/uploads/\d{4}/\d{2}/\d+-\d{8}\.txt',
-                    page.text
-                )))
-                chunks = []
-                count = 0
-                for shard_url in shard_urls:
-                    try:
-                        data = requests.get(shard_url, headers=UA, timeout=20)
-                        data.raise_for_status()
-                        decoded = decode_text(data.text)
-                        n = sum(decoded.count(p) for p in ("vmess://", "vless://", "trojan://", "ss://"))
-                        if n:
-                            chunks.append(decoded)
-                            count += n
-                    except Exception as exc:
-                        errors.append(f"{shard_url}: {str(exc)[:120]}")
-                if count:
-                    SOURCE_STATS.append({
-                        "url": home, "ok": True, "article": article_url,
-                        "subscription_files": len(shard_urls), "uri_count": count,
-                    })
-                    print(f"Fetched ClashNode article {article_url}: {count} URI candidates")
-                    return "\n".join(chunks)
-            except Exception as exc:
-                errors.append(f"{article_url}: {str(exc)[:120]}")
-    except Exception as exc:
-        errors.append(f"homepage: {str(exc)[:160]}")
-    SOURCE_STATS.append({
-        "url": home, "ok": False,
-        "error": ("No V2Ray TXT shards found. " + "; ".join(errors))[:500],
-    })
-    print("Source skipped: ClashNode: no V2Ray TXT shards found")
-    return ""
-
-
-def fetch_clashfreenode():
-    """Read the current V2Ray subscription URL from the live homepage."""
-    home = "https://clashfreenode.com/"
-    try:
-        response = requests.get(home, headers=UA, timeout=20)
-        response.raise_for_status()
-        match = re.search(
-            r'https?://nodebus\.net/cfn/[A-Za-z0-9_-]+/\d{8}-v2ray\.txt',
-            response.text
-        )
-        if not match:
-            raise ValueError("No dated V2Ray subscription URL found on homepage")
-        subscription_url = match.group(0)
-        data = requests.get(subscription_url, headers=UA, timeout=30)
-        data.raise_for_status()
-        decoded = decode_text(data.text)
-        count = sum(decoded.count(p) for p in ("vmess://", "vless://", "trojan://", "ss://"))
-        if not count:
-            raise ValueError("Downloaded V2Ray subscription contains no supported URI")
-        SOURCE_STATS.append({
-            "url": home, "ok": True, "subscription_url": subscription_url,
-            "uri_count": count,
-        })
-        print(f"Fetched ClashFreeNode subscription: {count} URI candidates")
-        return decoded
-    except Exception as exc:
-        SOURCE_STATS.append({"url": home, "ok": False, "error": str(exc)[:300]})
-        print(f"Source skipped: ClashFreeNode: {exc}")
-        return ""
-
+from collectors.dynamic_files import (
+    fetch_freev2raynodes,
+    fetch_clashnode,
+    fetch_clashfreenode,
+)
 
 def _fetch_named_subscription(url, group, timeout=15):
     try:
@@ -307,11 +166,15 @@ def fetch_all():
     if sfdr:
         chunks.append(sfdr)
 
-    dynamic_text = fetch_freev2raynodes()
+    dynamic_text = fetch_freev2raynodes(
+        http=requests, headers=UA, source_stats=SOURCE_STATS, decode_text=decode_text,
+    )
     if dynamic_text:
         chunks.append(dynamic_text)
     for fetcher in (fetch_clashnode, fetch_clashfreenode):
-        dynamic_text = fetcher()
+        dynamic_text = fetcher(
+            http=requests, headers=UA, source_stats=SOURCE_STATS, decode_text=decode_text,
+        )
         if dynamic_text:
             chunks.append(dynamic_text)
     if not any(item["ok"] and item.get("uri_count", 0) > 0 for item in SOURCE_STATS):
