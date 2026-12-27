@@ -179,8 +179,130 @@ def fetch_clashfreenode():
         return ""
 
 
+def _fetch_named_subscription(url, group, timeout=15):
+    try:
+        response = requests.get(url, headers=UA, timeout=timeout)
+        response.raise_for_status()
+        decoded = decode_text(response.text)
+        count = sum(decoded.count(prefix) for prefix in ("vmess://", "vless://", "trojan://", "ss://"))
+        SOURCE_STATS.append({
+            "group": group, "url": url, "ok": True,
+            "bytes": len(response.content), "uri_count": count,
+            "ingested": bool(count),
+        })
+        print(f"Fetched [{group}] {url}: {count} supported URI candidates")
+        return decoded if count else ""
+    except Exception as exc:
+        SOURCE_STATS.append({"group": group, "url": url, "ok": False, "error": str(exc)[:240]})
+        print(f"Source skipped [{group}] {url}: {exc}")
+        return ""
+
+
+def _extract_candidate_urls(html, base_url, limit=8):
+    from html import unescape
+    from urllib.parse import urljoin, urlparse
+    text = unescape(html)
+    raw = re.findall(r'''https?://[^\\s"'<>\\\\]+''', text, flags=re.I)
+    found = []
+    for item in raw:
+        url = item.rstrip("),.;]")
+        if url not in found and urlparse(url).scheme in ("http", "https"):
+            path = urlparse(url).path.lower()
+            if path.endswith((".txt", ".yaml", ".yml", ".json")) or any(
+                marker in path for marker in ("/sub", "v2ray", "nodes", "subscribe")
+            ):
+                found.append(url)
+    # Keep only likely plain-text V2Ray feeds. Clash/JSON configs are tracked
+    # separately and never misrepresented as original V2Ray share URIs.
+    preferred = [
+        url for url in found
+        if urlparse(url).path.lower().endswith(".txt")
+        or "/sub" in urlparse(url).path.lower()
+        or "v2ray" in urlparse(url).path.lower()
+    ]
+    return preferred[:limit]
+
+
+def _fetch_page_discovered(group, homepage, limit=8, article_mode=False):
+    from urllib.parse import urljoin
+    try:
+        response = requests.get(homepage, headers=UA, timeout=15)
+        response.raise_for_status()
+        page_text = response.text
+        page_url = homepage
+        if article_mode:
+            paths = re.findall(r'''href=["']([^"'<>]+)["']''', page_text, flags=re.I)
+            articles = []
+            for path in paths:
+                full = urljoin(homepage, path)
+                if "/posts/" in full and full not in articles:
+                    articles.append(full)
+            if articles:
+                article_response = requests.get(articles[0], headers=UA, timeout=15)
+                article_response.raise_for_status()
+                page_text = article_response.text
+                page_url = articles[0]
+        urls = _extract_candidate_urls(page_text, page_url, limit=limit)
+        SOURCE_STATS.append({
+            "group": group, "url": homepage, "ok": True,
+            "article": page_url if page_url != homepage else None,
+            "discovered_subscription_count": len(urls),
+            "ingested": False,
+        })
+        if not urls:
+            print(f"No V2Ray text subscriptions discovered for [{group}]")
+            return ""
+        chunks = []
+        # Bound total downloads and run them concurrently to keep the workflow
+        # inside its 20-minute execution budget.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            chunks = list(pool.map(lambda url: _fetch_named_subscription(url, group), urls))
+        return "\n".join(chunk for chunk in chunks if chunk)
+    except Exception as exc:
+        SOURCE_STATS.append({"group": group, "url": homepage, "ok": False, "error": str(exc)[:240]})
+        print(f"Source page skipped [{group}] {homepage}: {exc}")
+        return ""
+
+
+def fetch_sfdr_daily():
+    """Fetch date-rotating V2Ray TXT feed; retain YAML/JSON as separately tracked formats."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    chunks = []
+    for offset in range(3):
+        day = today - timedelta(days=offset)
+        stamp = day.strftime("%Y%m%d")
+        base = f"https://sfdr.zaixianyouxi.dpdns.org/uploads/{day:%Y/%m}/{stamp}"
+        text = _fetch_named_subscription(base + ".txt", "sfdr_v2ray_txt", timeout=20)
+        if text:
+            chunks.append(text)
+            break
+    # These are distinct source formats. Record availability, but do not feed
+    # Clash YAML or sing-box JSON through the V2Ray URI parser.
+    for suffix, group in ((".yaml", "sfdr_clash_yaml"), (".json", "sfdr_singbox_json")):
+        day = today
+        stamp = day.strftime("%Y%m%d")
+        url = f"https://sfdr.zaixianyouxi.dpdns.org/uploads/{day:%Y/%m}/{stamp}{suffix}"
+        try:
+            response = requests.get(url, headers=UA, timeout=15)
+            response.raise_for_status()
+            SOURCE_STATS.append({
+                "group": group, "url": url, "ok": True,
+                "bytes": len(response.content), "uri_count": 0,
+                "ingested": False,
+                "note": "Fetched as a separate config format; not converted into original V2Ray share URIs.",
+            })
+            print(f"Fetched [{group}] config reference: {len(response.content)} bytes (not converted)")
+        except Exception as exc:
+            SOURCE_STATS.append({"group": group, "url": url, "ok": False, "error": str(exc)[:200]})
+            print(f"Source skipped [{group}] {url}: {exc}")
+    return "\n".join(chunks)
+
+
 def fetch_all():
     chunks = []
+    # Existing maintained URI feeds.
     for url in SOURCES:
         try:
             response = requests.get(url, headers=UA, timeout=20)
@@ -188,11 +310,37 @@ def fetch_all():
             decoded = decode_text(response.text)
             count = sum(decoded.count(prefix) for prefix in ("vmess://", "vless://", "trojan://", "ss://"))
             chunks.append(decoded)
-            SOURCE_STATS.append({"url": url, "ok": True, "bytes": len(response.content), "uri_count": count})
-            print(f"Fetched {url}: {count} URI candidates")
+            SOURCE_STATS.append({"group": "existing_core", "url": url, "ok": True, "bytes": len(response.content), "uri_count": count, "ingested": bool(count)})
+            print(f"Fetched [existing_core] {url}: {count} URI candidates")
         except Exception as exc:
-            SOURCE_STATS.append({"url": url, "ok": False, "error": str(exc)[:300]})
+            SOURCE_STATS.append({"group": "existing_core", "url": url, "ok": False, "error": str(exc)[:240]})
             print(f"Source skipped: {url}: {exc}")
+
+    # Direct Base64 V2Ray feed supplied by the user.
+    direct = _fetch_named_subscription(
+        "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/nodes.txt",
+        "zhuhaiuk_v2ray_base64",
+    )
+    if direct:
+        chunks.append(direct)
+
+    # Websites are kept as independent source groups. Their pages are queried
+    # each run so rotating daily links are not hard-coded.
+    page_sources = [
+        ("zhaotizi_freeclash", "https://freeclash.zhaotizi.best/nodes", 8, True),
+        ("jichangfast_public_sources", "https://jichangfast.com/free-nodes/", 8, False),
+        ("jiedianleida_site", "https://jiedianleida.com/", 6, False),
+        ("clashmint_site", "https://clashmint.com/", 6, False),
+    ]
+    for group, homepage, limit, article_mode in page_sources:
+        found = _fetch_page_discovered(group, homepage, limit, article_mode)
+        if found:
+            chunks.append(found)
+
+    sfdr = fetch_sfdr_daily()
+    if sfdr:
+        chunks.append(sfdr)
+
     dynamic_text = fetch_freev2raynodes()
     if dynamic_text:
         chunks.append(dynamic_text)
@@ -200,8 +348,8 @@ def fetch_all():
         dynamic_text = fetcher()
         if dynamic_text:
             chunks.append(dynamic_text)
-    if not any(item["ok"] for item in SOURCE_STATS):
-        raise RuntimeError("All subscription sources failed; refusing to publish empty output.")
+    if not any(item["ok"] and item.get("uri_count", 0) > 0 for item in SOURCE_STATS):
+        raise RuntimeError("No source yielded supported V2Ray URI candidates; refusing to publish empty output.")
     return "\n".join(chunks)
 
 def parse_uri(uri):
