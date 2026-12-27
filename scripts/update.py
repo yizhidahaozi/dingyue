@@ -315,23 +315,27 @@ def main():
     text = fetch_all()
     uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>]+", text, flags=re.I)
     candidates, seen = [], set()
+    parsed_config_count = 0
     for uri in uris:
         clean_uri = uri.rstrip(",;")
         try:
             n = parse_uri(clean_uri)
             if not n or not n.get("server") or not n.get("port"):
                 continue
-            # Keep distinct configurations on the same endpoint: cipher,
-            # transport, TLS/SNI, flow and Reality credentials can all matter.
+            parsed_config_count += 1
+            # Keep distinct configurations on the same endpoint. Include every
+            # parsed connection parameter, notably VMess alterId, in identity.
             reality = n.get("reality", {})
             key = (
-                n["type"], n["server"], n["port"],
-                n.get("uuid") or n.get("password") or "",
-                n.get("cipher", ""), n.get("network", "tcp"),
-                n.get("tls", False), n.get("servername", ""),
-                n.get("flow", ""), n.get("ws_path", ""), n.get("ws_host", ""),
+                n["type"], str(n["server"]).lower(), int(n["port"]),
+                n.get("uuid", ""), n.get("password", ""),
+                n.get("cipher", ""), n.get("alterId", 0),
+                n.get("network", "tcp"), n.get("tls", False),
+                n.get("servername", ""), n.get("flow", ""),
+                n.get("ws_path", ""), n.get("ws_host", ""),
                 n.get("grpc_service_name", ""), n.get("fingerprint", ""),
                 tuple(n.get("alpn", [])),
+                reality.get("enabled", False),
                 reality.get("public_key", ""), reality.get("short_id", ""),
             )
             if key in seen:
@@ -340,6 +344,22 @@ def main():
             candidates.append((n, clean_uri))
         except Exception:
             continue
+
+    endpoint_config_counts = {}
+    for node, _uri in candidates:
+        endpoint = (str(node["server"]).lower(), int(node["port"]))
+        endpoint_config_counts[endpoint] = endpoint_config_counts.get(endpoint, 0) + 1
+    unique_endpoint_count = len(endpoint_config_counts)
+    shared_endpoint_count = sum(1 for count in endpoint_config_counts.values() if count > 1)
+    duplicate_config_count = parsed_config_count - len(candidates)
+    print("Node deduplication: " + json.dumps({
+        "uri_candidates": len(uris),
+        "parsed_configurations": parsed_config_count,
+        "unique_proxy_configurations": len(candidates),
+        "duplicate_configurations_removed": duplicate_config_count,
+        "unique_server_endpoints": unique_endpoint_count,
+        "endpoints_with_multiple_configurations": shared_endpoint_count,
+    }, ensure_ascii=False, sort_keys=True))
 
     # Stage 1: TCP reachability. Stage 2: real proxy request through sing-box.
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
@@ -604,6 +624,11 @@ def main():
         "source_details": SOURCE_STATS,
         "source_category_counts": source_category_counts,
         "fetched_uri_count": len(uris),
+        "parsed_proxy_config_count": parsed_config_count,
+        "unique_proxy_config_count": len(candidates),
+        "duplicate_proxy_config_count": duplicate_config_count,
+        "unique_server_endpoint_count": unique_endpoint_count,
+        "server_endpoints_with_multiple_configs_count": shared_endpoint_count,
         "unique_tcp_reachable_count": len(tcp_candidates),
         "proxy_tested_count": len(selected),
         "proxy_usable_count": len(nodes),
