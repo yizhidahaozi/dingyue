@@ -917,11 +917,39 @@ def main():
     Path("output/all.txt").write_text(encoded, encoding="utf-8")
     Path("output/v2ray-base64.txt").write_text(encoded, encoding="utf-8")
     checked_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    # Keep source collection organized by acquisition method, independently of
+    # the protocol/config format returned by each source.
+    website_groups = {
+        "zhaotizi_freeclash", "jichangfast_public_sources",
+        "jiedianleida_site", "clashmint_site",
+    }
+    dynamic_file_groups = {"freevmessnode", "clashnode", "clashfreenode"}
+    config_groups = {"zhuhaiuk_clash_yaml", "sfdr_clash_yaml", "sfdr_singbox_json"}
+    for source in SOURCE_STATS:
+        group = source.get("group", "")
+        if group == "telegram_public_channel":
+            source["category"] = "Telegram频道"
+        elif group in website_groups:
+            source["category"] = "网页采集"
+        elif group in config_groups:
+            source["category"] = "配置参考"
+        elif group in dynamic_file_groups:
+            source["category"] = "动态文件源"
+        else:
+            source["category"] = "订阅直连"
+    source_category_counts = {}
+    for source in SOURCE_STATS:
+        category = source["category"]
+        stats = source_category_counts.setdefault(category, {"sources": 0, "succeeded": 0, "uri_candidates": 0})
+        stats["sources"] += 1
+        stats["succeeded"] += int(bool(source.get("ok")))
+        stats["uri_candidates"] += int(source.get("uri_count", 0))
     manifest = {
         "checked_at": checked_at,
         "sources_configured": len(SOURCE_STATS),
         "sources_succeeded": sum(1 for item in SOURCE_STATS if item["ok"]),
         "source_details": SOURCE_STATS,
+        "source_category_counts": source_category_counts,
         "fetched_uri_count": len(uris),
         "unique_tcp_reachable_count": len(tcp_candidates),
         "proxy_tested_count": len(selected),
