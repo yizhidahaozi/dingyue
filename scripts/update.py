@@ -202,7 +202,7 @@ def _extract_candidate_urls(html, base_url, limit=8):
     from html import unescape
     from urllib.parse import urljoin, urlparse
     text = unescape(html)
-    raw = re.findall(r'''https?://[^\\s"'<>\\\\]+''', text, flags=re.I)
+    raw = re.findall(r'''https?://[^\s"'<>\\]+''', text, flags=re.I)
     found = []
     for item in raw:
         url = item.rstrip("),.;]")
@@ -244,7 +244,8 @@ def _fetch_page_discovered(group, homepage, limit=8, article_mode=False):
                 page_url = articles[0]
         urls = _extract_candidate_urls(page_text, page_url, limit=limit)
         SOURCE_STATS.append({
-            "group": group, "url": homepage, "ok": True,
+            "group": group, "url": homepage, "ok": bool(urls),
+            "discovery_ok": True,
             "article": page_url if page_url != homepage else None,
             "discovered_subscription_count": len(urls),
             "ingested": False,
@@ -262,6 +263,22 @@ def _fetch_page_discovered(group, homepage, limit=8, article_mode=False):
         SOURCE_STATS.append({"group": group, "url": homepage, "ok": False, "error": str(exc)[:240]})
         print(f"Source page skipped [{group}] {homepage}: {exc}")
         return ""
+
+
+def _fetch_reference_config(url, group):
+    try:
+        response = requests.get(url, headers=UA, timeout=15)
+        response.raise_for_status()
+        SOURCE_STATS.append({
+            "group": group, "url": url, "ok": True,
+            "bytes": len(response.content), "uri_count": 0,
+            "ingested": False,
+            "note": "Configuration format retained as a separately tracked source; not converted to V2Ray share URIs.",
+        })
+        print(f"Fetched [{group}] config reference: {len(response.content)} bytes (not converted)")
+    except Exception as exc:
+        SOURCE_STATS.append({"group": group, "url": url, "ok": False, "error": str(exc)[:200]})
+        print(f"Source skipped [{group}] {url}: {exc}")
 
 
 def fetch_sfdr_daily():
@@ -316,7 +333,11 @@ def fetch_all():
             SOURCE_STATS.append({"group": "existing_core", "url": url, "ok": False, "error": str(exc)[:240]})
             print(f"Source skipped: {url}: {exc}")
 
-    # Direct Base64 V2Ray feed supplied by the user.
+    # Direct Base64 V2Ray feed and its separate Clash config counterpart.
+    _fetch_reference_config(
+        "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml",
+        "zhuhaiuk_clash_yaml",
+    )
     direct = _fetch_named_subscription(
         "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/nodes.txt",
         "zhuhaiuk_v2ray_base64",
@@ -736,7 +757,7 @@ def main():
     checked_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
     manifest = {
         "checked_at": checked_at,
-        "sources_configured": len(SOURCES) + 3,
+        "sources_configured": len(SOURCE_STATS),
         "sources_succeeded": sum(1 for item in SOURCE_STATS if item["ok"]),
         "source_details": SOURCE_STATS,
         "fetched_uri_count": len(uris),
