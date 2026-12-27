@@ -571,7 +571,7 @@ def main():
         "zhaotizi_freeclash", "jichangfast_public_sources",
         "jiedianleida_site", "clashmint_site",
     }
-    dynamic_file_groups = {"freevmessnode", "clashnode", "clashfreenode"}
+    dynamic_file_groups = {"freevmessnode", "clashnode", "clashfreenode", "sfdr_v2ray_txt"}
     config_groups = {"zhuhaiuk_clash_yaml", "sfdr_clash_yaml", "sfdr_singbox_json"}
     for source in SOURCE_STATS:
         group = source.get("group", "")
