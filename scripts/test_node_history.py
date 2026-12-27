@@ -8,7 +8,11 @@ from node_history import rank_by_test_need
 class NodeHistorySelectionTests(unittest.TestCase):
     def test_never_tested_nodes_are_prioritized(self):
         candidates = [({"name": "recent"}, "vless://recent"), ({"name": "new"}, "vless://new")]
-        history = {"nodes": {}}
+        import hashlib
+        recent_id = hashlib.sha256("vless://recent".encode()).hexdigest()
+        history = {"nodes": {
+            recent_id: {"checks": [{"checked_at": "2026-12-27T00:00:00+00:00"}]}
+        }}
         ranked = rank_by_test_need(candidates, history)
         self.assertEqual(ranked[0][1], "vless://new")
 

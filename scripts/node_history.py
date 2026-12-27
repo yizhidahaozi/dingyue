@@ -112,7 +112,6 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
 
     stable_uris = []
     success_rates = []
-    streaks = []
     latency_samples = []
     for node_id, record in nodes.items():
         checks = record.get("checks", [])
@@ -163,7 +162,6 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
         "stable_min_success_rate": MIN_SUCCESS_RATE,
         "nodes_with_history_count": len(success_rates),
         "mean_success_rate_30d": round(sum(success_rates) / len(success_rates), 4) if success_rates else None,
-        "nodes_with_consecutive_successes_count": sum(1 for value in streaks if value >= 2),
         "latency_sample_count_30d": len(latency_samples),
         "stable_definition": "currently passing nodes with at least 2 checks in 30 days and >=80% historical success",
         "metrics_note": "Per-node metrics are derived from retained checks; this is historical test consistency, not uptime monitoring.",
