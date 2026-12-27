@@ -110,7 +110,7 @@ jobs:
               f"> **地区覆盖：** {len(manifest.get('country_subscription_counts', {}))} 个国家 / 地区 · **成功获取来源端点：** {manifest.get('sources_succeeded', 0)} 个",
               f"> **协议分布：** " + " · ".join(f"{k.upper()} {v}" for k, v in sorted(manifest.get("protocol_counts", {}).items()))
           ]
-          stats_block = "\\n".join(stats)
+          stats_block = "\n".join(stats)
           country_rows = [
               "| 国家 / 地区 | 可用节点 | 直连订阅 | 国内加速订阅 |",
               "|---|---:|---|---|"
@@ -123,7 +123,7 @@ jobs:
               country_rows.append(f"| {name} ({code}) | {count} | [直连]({direct}) | [加速]({accelerated}) |")
           country_rows.append("")
           country_rows.append("国内加速链接由第三方 GitHub 代理转发；如不可用，请切换直连或稍后重试。")
-          country_block = "\\n".join(country_rows)
+          country_block = "\n".join(country_rows)
 
           for filename in ("README.md", "README_CN.md"):
               path = Path(filename)
@@ -133,7 +133,7 @@ jobs:
               def replace_section(text, start, end, replacement):
                   left = text.index(start) + len(start)
                   right = text.index(end, left)
-                  return text[:left] + "\\n" + replacement + "\\n" + text[right:]
+                  return text[:left] + "\n" + replacement + "\n" + text[right:]
               content = replace_section(content, "<!-- AUTO-STATS-START -->", "<!-- AUTO-STATS-END -->", stats_block)
               content = replace_section(content, "<!-- AUTO-COUNTRIES-START -->", "<!-- AUTO-COUNTRIES-END -->", country_block)
               path.write_text(content, encoding="utf-8")
