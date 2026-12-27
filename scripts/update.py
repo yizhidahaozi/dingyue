@@ -453,9 +453,27 @@ def fetch_all():
         if found:
             chunks.append(found)
 
-    telegram_text = fetch_telegram_public_channel("freeVPNjd", max_pages=4)
-    if telegram_text:
-        chunks.append(telegram_text)
+    telegram_channels = [
+        "freeVPNjd",
+        "clashv8",
+        "v6165",
+        "j5257",
+        "mfjdfx6",
+        "fxfxfxfxf66",
+        "hgwzcd",
+        "ProxyMTProting",
+        "jisou_mfdl_dnyxw_TGdl",
+        "hymfdl",
+        "hymfdl1",
+        "gaosudaili188",
+        "oneproxy_top",
+        "VPNProxyFree67",
+        "xsygsdl",
+    ]
+    for telegram_channel in telegram_channels:
+        telegram_text = fetch_telegram_public_channel(telegram_channel, max_pages=4)
+        if telegram_text:
+            chunks.append(telegram_text)
 
     sfdr = fetch_sfdr_daily()
     if sfdr:
