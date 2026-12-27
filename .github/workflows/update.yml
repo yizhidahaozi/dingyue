@@ -136,7 +136,7 @@ jobs:
               if right < left:
                   print(f"::warning::{filename}: marker order is invalid; leaving this section unchanged")
                   return text, False
-              return text[:left] + "\\n" + replacement + "\\n" + text[right:], True
+              return text[:left] + "\n" + replacement + "\n" + text[right:], True
 
           refreshed = 0
           for filename in ("README.md", "README_CN.md"):
