@@ -125,19 +125,40 @@ jobs:
           country_rows.append("国内加速链接由第三方 GitHub 代理转发；如不可用，请切换直连或稍后重试。")
           country_block = "\n".join(country_rows)
 
+          import subprocess
+
+          def replace_section(text, start, end, replacement, filename):
+              if text.count(start) != 1 or text.count(end) != 1:
+                  print(f"::warning::{filename}: expected exactly one {start} and {end}; leaving this section unchanged")
+                  return text, False
+              left = text.index(start) + len(start)
+              right = text.index(end, left)
+              if right < left:
+                  print(f"::warning::{filename}: marker order is invalid; leaving this section unchanged")
+                  return text, False
+              return text[:left] + "\\n" + replacement + "\\n" + text[right:], True
+
+          refreshed = 0
           for filename in ("README.md", "README_CN.md"):
               path = Path(filename)
               if not path.exists():
-                  continue
+                  try:
+                      raw = subprocess.check_output(["git", "-C", "publish", "show", f"HEAD:{filename}"], text=True)
+                      path.write_text(raw, encoding="utf-8")
+                  except (subprocess.CalledProcessError, OSError) as exc:
+                      print(f"::warning::{filename}: could not restore from repository: {exc}")
+                      continue
               content = path.read_text(encoding="utf-8")
-              def replace_section(text, start, end, replacement):
-                  left = text.index(start) + len(start)
-                  right = text.index(end, left)
-                  return text[:left] + "\n" + replacement + "\n" + text[right:]
-              content = replace_section(content, "<!-- AUTO-STATS-START -->", "<!-- AUTO-STATS-END -->", stats_block)
-              content = replace_section(content, "<!-- AUTO-COUNTRIES-START -->", "<!-- AUTO-COUNTRIES-END -->", country_block)
-              path.write_text(content, encoding="utf-8")
-          print("README live statistics and country subscription links refreshed.")
+              content, stats_ok = replace_section(content, "<!-- AUTO-STATS-START -->", "<!-- AUTO-STATS-END -->", stats_block, filename)
+              content, countries_ok = replace_section(content, "<!-- AUTO-COUNTRIES-START -->", "<!-- AUTO-COUNTRIES-END -->", country_block, filename)
+              if stats_ok or countries_ok:
+                  path.write_text(content, encoding="utf-8")
+                  refreshed += 1
+              else:
+                  print(f"::warning::{filename}: no auto-generated sections were refreshed")
+          if refreshed == 0:
+              raise SystemExit("No README auto-generated sections could be refreshed; refusing to publish stale README statistics.")
+          print(f"README live statistics and country subscription links refreshed in {refreshed} file(s).")
           PY
           cd publish
           git config user.name "github-actions[bot]"
