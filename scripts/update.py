@@ -35,6 +35,7 @@ from collectors.dynamic_files import (
     fetch_freev2raynodes,
     fetch_clashnode,
     fetch_clashfreenode,
+    fetch_sfdr_daily,
 )
 
 def _fetch_named_subscription(url, group, timeout=15):

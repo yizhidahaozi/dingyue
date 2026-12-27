@@ -203,7 +203,7 @@ def fetch_sfdr_daily(http, headers, fetch_subscription, source_stats):
             except Exception as exc:
                 last_error = str(exc)[:200]
         if not found_config:
-            SOURCE_STATS.append({"group": group, "url": last_url, "ok": False, "error": last_error})
+            source_stats.append({"group": group, "url": last_url, "ok": False, "error": last_error})
             print(f"Source skipped [{group}] {last_url}: {last_error}")
     return "\n".join(chunks)
 
