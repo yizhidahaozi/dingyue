@@ -31,6 +31,8 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install requests pyyaml maxminddb
+      - name: Test adaptive sampling and history logic
+        run: PYTHONPATH=scripts python -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Install pinned sing-box
         run: |
           VERSION="1.14.11"

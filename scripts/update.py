@@ -407,33 +407,32 @@ def main():
         dns_batch_index = 0
         dns_selected_hosts = []
 
-    # Reserve up to 100 of the 400 proxy tests for Japan endpoints on every
-    # six-hour run. Remaining capacity rotates across all non-Japan candidates.
-    # If Japan has more than 100 candidates, its own hash-stable batches rotate.
+    # Reuse one history snapshot to prioritize nodes that have never been tested
+    # or have gone the longest without a real proxy check. Japan retains its
+    # reserved capacity, while the remaining pool uses the same fair ordering.
+    from node_history import load_node_history, rank_by_test_need
+    prior_history = load_node_history()
     test_limit = min(400, len(tcp_candidates))
     jp_priority_limit = min(100, test_limit)
     jp_candidates = [item for item in tcp_candidates if tcp_country_codes.get(id(item[0])) == "JP"]
     other_candidates = [item for item in tcp_candidates if tcp_country_codes.get(id(item[0])) != "JP"]
-    hash_key = lambda item: __import__("hashlib").sha256(item[1].encode("utf-8")).digest()
-    jp_order = sorted(jp_candidates, key=hash_key)
-    if len(jp_order) > jp_priority_limit:
-        jp_start = (slot * jp_priority_limit) % len(jp_order)
-        jp_selected = (jp_order + jp_order)[jp_start:jp_start + jp_priority_limit]
-    else:
-        jp_selected = jp_order
+    jp_order = rank_by_test_need(jp_candidates, prior_history)
+    other_order = rank_by_test_need(other_candidates, prior_history)
+    jp_selected = jp_order[:jp_priority_limit]
     remaining_limit = test_limit - len(jp_selected)
-    other_order = sorted(other_candidates, key=hash_key)
-    batch_count = max(1, (len(other_order) + max(1, remaining_limit) - 1) // max(1, remaining_limit))
-    batch_index = slot % batch_count
-    batch_start = batch_index * remaining_limit if remaining_limit else 0
-    general_selected = other_order[batch_start:batch_start + remaining_limit] if remaining_limit else []
+    general_selected = other_order[:remaining_limit]
     selected = jp_selected + general_selected
-    print("Japan priority sampling: " + json.dumps({
+    batch_count = max(1, (len(other_order) + max(1, remaining_limit) - 1) // max(1, remaining_limit))
+    batch_index = 0
+    print("Adaptive proxy test coverage: " + json.dumps({
+        "strategy": "least_recently_tested_then_least_checked",
         "jp_candidates": len(jp_candidates),
         "jp_selected": len(jp_selected),
         "jp_test_limit": jp_priority_limit,
+        "general_candidates": len(other_candidates),
         "general_selected": len(general_selected),
-        "general_batch": f"{batch_index + 1}/{batch_count}",
+        "estimated_general_coverage_runs": batch_count,
+        "history_available": prior_history is not None,
     }, ensure_ascii=False, sort_keys=True))
     proxy_results = check_proxies([singbox(node) for node, _ in selected])
     # Independently re-test first-pass Japanese successes. Only retain JP nodes
@@ -474,7 +473,7 @@ def main():
     nodes = [node for node, _, _ in measured]
     valid_uris = [uri for _, uri, _ in measured]
     Path("output").mkdir(parents=True, exist_ok=True)
-    history, stable_uris, stability_summary = update_node_history(selected, proxy_results)
+    history, stable_uris, stability_summary = update_node_history(selected, proxy_results, prior_history=prior_history)
     if history is not None:
         Path("output/node-history.json").write_text(
             json.dumps(history, ensure_ascii=False, separators=(",", ":")) + "\n",
@@ -625,9 +624,9 @@ def main():
         "proxy_tested_count": len(selected),
         "proxy_usable_count": len(nodes),
         "proxy_test_limit_per_run": test_limit,
-        "proxy_test_rotation": "stable_uri_sha256_batches",
-        "proxy_test_batch_index": batch_index + 1,
+        "proxy_test_rotation": "least_recently_tested_then_least_checked",
         "proxy_test_batch_count": batch_count,
+        "proxy_test_coverage_note": "Each run prioritizes never-tested nodes, then the oldest last-test timestamp, then the fewest retained checks; Japan retains up to 100 reserved slots.",
         "jp_priority_candidate_count": len(jp_candidates),
         "jp_priority_tested_count": len(jp_selected),
         "jp_priority_test_limit": jp_priority_limit,
