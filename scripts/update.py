@@ -73,49 +73,6 @@ def _fetch_reference_config(url, group):
         print(f"Source skipped [{group}] {url}: {exc}")
 
 
-def fetch_sfdr_daily():
-    """Fetch date-rotating V2Ray TXT feed; retain YAML/JSON as separately tracked formats."""
-    from datetime import datetime, timedelta
-    from zoneinfo import ZoneInfo
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    chunks = []
-    for offset in range(3):
-        day = today - timedelta(days=offset)
-        stamp = day.strftime("%Y%m%d")
-        base = f"https://sfdr.zaixianyouxi.dpdns.org/uploads/{day:%Y/%m}/{stamp}"
-        text = _fetch_named_subscription(base + ".txt", "sfdr_v2ray_txt", timeout=20)
-        if text:
-            chunks.append(text)
-            break
-    # These are distinct source formats. Record availability, but do not feed
-    # Clash YAML or sing-box JSON through the V2Ray URI parser.
-    for suffix, group in ((".yaml", "sfdr_clash_yaml"), (".json", "sfdr_singbox_json")):
-        found_config = False
-        last_url = None
-        last_error = None
-        for offset in range(3):
-            day = today - timedelta(days=offset)
-            stamp = day.strftime("%Y%m%d")
-            url = f"https://sfdr.zaixianyouxi.dpdns.org/uploads/{day:%Y/%m}/{stamp}{suffix}"
-            last_url = url
-            try:
-                response = requests.get(url, headers=UA, timeout=15)
-                response.raise_for_status()
-                SOURCE_STATS.append({
-                    "group": group, "url": url, "ok": True,
-                    "bytes": len(response.content), "uri_count": 0,
-                    "ingested": False,
-                    "note": "Fetched as a separate config format; not converted into original V2Ray share URIs.",
-                })
-                print(f"Fetched [{group}] config reference: {len(response.content)} bytes (not converted)")
-                found_config = True
-                break
-            except Exception as exc:
-                last_error = str(exc)[:200]
-        if not found_config:
-            SOURCE_STATS.append({"group": group, "url": last_url, "ok": False, "error": last_error})
-            print(f"Source skipped [{group}] {last_url}: {last_error}")
-    return "\n".join(chunks)
 
 
 
@@ -162,7 +119,10 @@ def fetch_all():
         if telegram_text:
             chunks.append(telegram_text)
 
-    sfdr = fetch_sfdr_daily()
+    sfdr = fetch_sfdr_daily(
+        http=requests, headers=UA, fetch_subscription=_fetch_named_subscription,
+        source_stats=SOURCE_STATS,
+    )
     if sfdr:
         chunks.append(sfdr)
 
