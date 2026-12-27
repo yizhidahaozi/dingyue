@@ -367,7 +367,7 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
             response.raise_for_status()
             html = response.text
             pages_ok += 1
-            post_ids = re.findall(r'data-post=["\\']' + re.escape(channel) + r'/(\\d+)["\\']', html)
+            post_ids = re.findall(r'data-post=["\\']' + re.escape(channel) + r'/(d+)["\\']', html)
             for post_id in post_ids:
                 if post_id in seen_posts:
                     continue
@@ -376,7 +376,7 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
             parser.feed(html)
             page_text = unescape("".join(parser.parts))
             page_uris = re.findall(
-                r"(?:vmess|vless|trojan|ss)://[^\\s<>\\\"']+",
+                r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+",
                 page_text,
                 flags=re.I,
             )
@@ -408,7 +408,7 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
         f"Fetched Telegram public channel @{channel}: "
         f"{len(seen_posts)} posts, {len(unique)} supported URI candidates"
     )
-    return "\\n".join(unique)
+    return "\n".join(unique)
 
 
 
@@ -643,7 +643,7 @@ def resolve_public_ipv4(server, timeout=2):
 
 def main():
     text = fetch_all()
-    uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+", text)
+                r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+",
     candidates, seen = [], set()
     for uri in uris:
         clean_uri = uri.rstrip(",;")
