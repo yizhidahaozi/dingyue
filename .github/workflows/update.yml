@@ -140,24 +140,21 @@ jobs:
 
           refreshed = 0
           for filename in ("README.md", "README_CN.md"):
-              path = Path(filename)
-              if not path.exists():
-                  try:
-                      raw = subprocess.check_output(["git", "-C", "publish", "show", f"HEAD:{filename}"], text=True)
-                      path.write_text(raw, encoding="utf-8")
-                  except (subprocess.CalledProcessError, OSError) as exc:
-                      print(f"::warning::{filename}: could not restore from repository: {exc}")
-                      continue
-              content = path.read_text(encoding="utf-8")
+              path = Path("publish") / filename
+              try:
+                  content = subprocess.check_output(["git", "-C", "publish", "show", f"HEAD:{filename}"], text=True)
+              except (subprocess.CalledProcessError, OSError) as exc:
+                  print(f"::warning::{filename}: could not read from publication repository: {exc}")
+                  continue
               content, stats_ok = replace_section(content, "<!-- AUTO-STATS-START -->", "<!-- AUTO-STATS-END -->", stats_block, filename)
               content, countries_ok = replace_section(content, "<!-- AUTO-COUNTRIES-START -->", "<!-- AUTO-COUNTRIES-END -->", country_block, filename)
-              if stats_ok or countries_ok:
+              if stats_ok and countries_ok:
                   path.write_text(content, encoding="utf-8")
                   refreshed += 1
               else:
-                  print(f"::warning::{filename}: no auto-generated sections were refreshed")
-          if refreshed == 0:
-              raise SystemExit("No README auto-generated sections could be refreshed; refusing to publish stale README statistics.")
+                  print(f"::warning::{filename}: one or more auto-generated sections were not refreshed")
+          if refreshed != 2:
+              raise SystemExit(f"Expected to refresh both publication README files; refreshed {refreshed}. Refusing to publish stale README statistics.")
           print(f"README live statistics and country subscription links refreshed in {refreshed} file(s).")
           PY
           cd publish
