@@ -1045,6 +1045,24 @@ def main():
         raise RuntimeError(f"V2Ray Base64 subscription failed strict decoding: {exc}") from exc
     decoded_uris = decoded_text.splitlines()
     if decoded_uris != valid_uris:
+        mismatch_index = next(
+            (i for i, pair in enumerate(zip(decoded_uris, valid_uris)) if pair[0] != pair[1]),
+            min(len(decoded_uris), len(valid_uris)),
+        )
+        import hashlib
+        decoded_sample = decoded_uris[mismatch_index] if mismatch_index < len(decoded_uris) else ""
+        valid_sample = valid_uris[mismatch_index] if mismatch_index < len(valid_uris) else ""
+        print("Subscription validation mismatch: " + json.dumps({
+            "decoded_count": len(decoded_uris),
+            "expected_count": len(valid_uris),
+            "first_mismatch_index": mismatch_index,
+            "decoded_length": len(decoded_sample),
+            "expected_length": len(valid_sample),
+            "decoded_sha256": hashlib.sha256(decoded_sample.encode("utf-8")).hexdigest() if decoded_sample else None,
+            "expected_sha256": hashlib.sha256(valid_sample.encode("utf-8")).hexdigest() if valid_sample else None,
+            "decoded_prefix": decoded_sample[:12],
+            "expected_prefix": valid_sample[:12],
+        }, ensure_ascii=False))
         raise RuntimeError("V2Ray Base64 subscription does not exactly match the proxy-tested original URIs.")
     if any(not uri.startswith(("vmess://", "vless://", "trojan://", "ss://")) for uri in decoded_uris):
         raise RuntimeError("V2Ray Base64 subscription contains an unsupported URI scheme.")
