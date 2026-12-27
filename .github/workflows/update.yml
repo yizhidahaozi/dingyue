@@ -72,7 +72,7 @@ jobs:
           test -n "$GH_TOKEN" || { echo "::error::Add OUTPUT_REPO_TOKEN in repository Actions secrets"; exit 1; }
           git clone --depth 1 --filter=blob:none --sparse "https://x-access-token:$GH_TOKEN@github.com/yizhidahaozi/free-vpn-subscriptions.git" publish
           cd publish
-          git sparse-checkout set output README.md README_CN.md
+          git sparse-checkout set --no-cone '/output/' '/README.md' '/README_CN.md'
           cd ..
           mkdir -p publish/output
           cp output/clash.yaml output/singbox.json output/all.txt output/v2ray-base64.txt output/manifest.json output/status.json publish/output/
