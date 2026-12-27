@@ -197,73 +197,7 @@ def _fetch_named_subscription(url, group, timeout=15):
         return ""
 
 
-def _extract_candidate_urls(html, base_url, limit=8):
-    from html import unescape
-    from urllib.parse import urljoin, urlparse
-    text = unescape(html)
-    raw = re.findall(r'''https?://[^\s"'<>\\]+''', text, flags=re.I)
-    found = []
-    for item in raw:
-        url = item.rstrip("),.;]")
-        if url not in found and urlparse(url).scheme in ("http", "https"):
-            path = urlparse(url).path.lower()
-            if path.endswith((".txt", ".yaml", ".yml", ".json")) or any(
-                marker in path for marker in ("/sub", "v2ray", "nodes", "subscribe")
-            ):
-                found.append(url)
-    # Keep only likely plain-text V2Ray feeds. Clash/JSON configs are tracked
-    # separately and never misrepresented as original V2Ray share URIs.
-    preferred = [
-        url for url in found
-        if urlparse(url).path.lower().endswith(".txt")
-        or "/sub" in urlparse(url).path.lower()
-        or "v2ray" in urlparse(url).path.lower()
-    ]
-    return preferred[:limit]
-
-
-def _fetch_page_discovered(group, homepage, limit=8, article_mode=False):
-    from urllib.parse import urljoin
-    try:
-        response = requests.get(homepage, headers=UA, timeout=15)
-        response.raise_for_status()
-        page_text = response.text
-        page_url = homepage
-        if article_mode:
-            paths = re.findall(r'''href=["']([^"'<>]+)["']''', page_text, flags=re.I)
-            articles = []
-            for path in paths:
-                full = urljoin(homepage, path)
-                if "/posts/" in full and full not in articles:
-                    articles.append(full)
-            if articles:
-                article_response = requests.get(articles[0], headers=UA, timeout=15)
-                article_response.raise_for_status()
-                page_text = article_response.text
-                page_url = articles[0]
-        urls = _extract_candidate_urls(page_text, page_url, limit=limit)
-        SOURCE_STATS.append({
-            "group": group, "url": homepage, "ok": bool(urls),
-            "discovery_ok": True,
-            "article": page_url if page_url != homepage else None,
-            "discovered_subscription_count": len(urls),
-            "ingested": False,
-        })
-        if not urls:
-            print(f"No V2Ray text subscriptions discovered for [{group}]")
-            return ""
-        chunks = []
-        # Bound total downloads and run them concurrently to keep the workflow
-        # inside its 20-minute execution budget.
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            chunks = list(pool.map(lambda url: _fetch_named_subscription(url, group), urls))
-        return "\n".join(chunk for chunk in chunks if chunk)
-    except Exception as exc:
-        SOURCE_STATS.append({"group": group, "url": homepage, "ok": False, "error": str(exc)[:240]})
-        print(f"Source page skipped [{group}] {homepage}: {exc}")
-        return ""
-
-
+from collectors.websites import fetch_page_discovered as _fetch_page_discovered
 def _fetch_reference_config(url, group):
     try:
         response = requests.get(url, headers=UA, timeout=15)
@@ -356,7 +290,11 @@ def fetch_all():
     # Websites are kept as independent source groups. Their pages are queried
     # each run so rotating daily links are not hard-coded.
     for group, homepage, limit, article_mode in WEBSITE_PAGE_SOURCES:
-        found = _fetch_page_discovered(group, homepage, limit, article_mode)
+        found = _fetch_page_discovered(
+            group, homepage, limit, article_mode,
+            http=requests, headers=UA, source_stats=SOURCE_STATS,
+            fetch_subscription=_fetch_named_subscription,
+        )
         if found:
             chunks.append(found)
 
