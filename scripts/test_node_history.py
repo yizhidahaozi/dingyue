@@ -42,17 +42,36 @@ class NodeHistorySelectionTests(unittest.TestCase):
     def test_quality_score_rewards_success_recency_and_low_latency(self):
         node = {"type": "vless", "server": "quality.example", "port": 443, "uuid": "q", "name": "quality"}
         uri = "vless://q@quality.example:443#quality"
+        prior = {"schema_version": 1, "nodes": {
+            node_history_id(node, uri): {"checks": [
+                {"checked_at": "2026-12-25T00:00:00+00:00", "ok": True, "latency_ms": 120.0},
+                {"checked_at": "2026-12-26T00:00:00+00:00", "ok": True, "latency_ms": 110.0},
+            ]}
+        }}
+        history, _, _ = update_node_history(
+            [(node, uri)], [(True, 100.0)],
+            checked_at=datetime(2026, 12, 27, tzinfo=timezone.utc),
+            prior_history=prior,
+        )
+        metrics = history["nodes"][node_history_id(node, uri)]["metrics"]
+        self.assertEqual(metrics["checks_30d"], 1)
+        self.assertEqual(metrics["success_rate_30d"], 1.0)
+        self.assertEqual(metrics["average_latency_ms_30d"], 110.0)
+        self.assertEqual(metrics["quality_confidence"], 1.0)
+        self.assertGreaterEqual(metrics["quality_score"], 79.0)
+        self.assertLessEqual(metrics["quality_score"], 100.0)
+
+    def test_single_check_is_marked_low_confidence_and_discounted(self):
+        node = {"type": "vless", "server": "new.example", "port": 443, "uuid": "new", "name": "new"}
+        uri = "vless://new@new.example:443#new"
         history, _, _ = update_node_history(
             [(node, uri)], [(True, 100.0)],
             checked_at=datetime(2026, 12, 27, tzinfo=timezone.utc),
             prior_history={"schema_version": 1, "nodes": {}},
         )
         metrics = history["nodes"][node_history_id(node, uri)]["metrics"]
-        self.assertEqual(metrics["checks_30d"], 1)
-        self.assertEqual(metrics["success_rate_30d"], 1.0)
-        self.assertEqual(metrics["average_latency_ms_30d"], 100.0)
-        self.assertGreaterEqual(metrics["quality_score"], 79.0)
-        self.assertLessEqual(metrics["quality_score"], 100.0)
+        self.assertEqual(metrics["quality_confidence"], 0.333)
+        self.assertLess(metrics["quality_score"], 35.0)
 
     def test_display_name_does_not_change_history_identity(self):
         first = {"type": "vless", "server": "example.com", "port": 443, "uuid": "id", "name": "old"}

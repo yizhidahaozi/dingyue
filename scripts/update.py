@@ -661,7 +661,7 @@ def main():
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
         "latency_measurement": "curl HTTPS elapsed time in milliseconds; Japanese nodes require two successful independent checks and report the median; indicative only",
-        "node_quality_scoring": {"formula": "60% 30-day success rate + 20% recency within 30 days + 20% average successful HTTPS latency normalized to 2000 ms", "range": "0-100", "ordering": "descending quality score, then current measured HTTPS latency", "note": "New nodes with little history are scored from available checks; this is a prioritization heuristic, not a security or uptime guarantee."},
+        "node_quality_scoring": {"formula": "(60% 30-day success rate + 20% recency within 30 days + 20% average successful HTTPS latency normalized to 2000 ms) × min(checks_30d/3, 1)", "confidence": "scores are discounted until at least 3 retained checks; quality_confidence is checks_30d/3 capped at 1", "range": "0-100", "ordering": "descending confidence-adjusted quality score, then current measured HTTPS latency", "note": "Scores from fewer than 3 checks are explicitly lower-confidence; this is a prioritization heuristic, not a security or uptime guarantee."},
         "latency_tier_thresholds_ms": latency_thresholds,
         "latency_tier_counts": latency_tier_counts,
         "latency_unmeasured_count": latency_unmeasured_count,

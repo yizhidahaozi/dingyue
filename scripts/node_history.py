@@ -170,9 +170,12 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
         latency_component = 20.0 * (
             1.0 - min(average_latency / 2000.0, 1.0)
         ) if average_latency is not None else 0.0
-        quality_score = round(success_component + recency_component + latency_component, 1)
+        raw_quality_score = success_component + recency_component + latency_component
+        confidence_factor = min(total / 3.0, 1.0)
+        quality_score = round(raw_quality_score * confidence_factor, 1)
         record["metrics"] = {
             "checks_30d": total,
+            "quality_confidence": round(confidence_factor, 3),
             "successes_30d": successes,
             "success_rate_30d": round(rate, 4),
             "average_latency_ms_30d": average_latency,
@@ -216,7 +219,7 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
         "mean_success_rate_30d": round(sum(success_rates) / len(success_rates), 4) if success_rates else None,
         "latency_sample_count_30d": len(latency_samples),
         "stable_definition": "currently passing nodes with at least 2 checks in 30 days and >=80% historical success",
-        "metrics_note": "Per-node metrics are derived from retained checks; quality_score is 60% success rate, 20% recency within 30 days, and 20% average HTTPS latency normalized to 2000 ms. This is historical test consistency, not uptime monitoring.",
+        "metrics_note": "Per-node metrics are derived from retained checks; raw quality is 60% success rate, 20% recency within 30 days, and 20% average HTTPS latency normalized to 2000 ms, multiplied by a confidence factor min(checks_30d/3, 1). Fewer than 3 checks lower confidence. This is historical test consistency, not uptime monitoring.",
     }
     # Count repeated-success streaks from the persisted per-node metrics.
     summary["nodes_with_consecutive_successes_count"] = sum(
