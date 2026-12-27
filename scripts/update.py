@@ -11,6 +11,7 @@ from node_history import update_node_history
 from source_registry import (
     CORE_SUBSCRIPTION_URLS, WEBSITE_PAGE_SOURCES,
     TELEGRAM_PUBLIC_CHANNELS, DYNAMIC_FILE_SOURCE_DOMAINS,
+    CONFIG_REFERENCE_SOURCES,
 )
 
 TIMEOUT = 3
@@ -429,10 +430,9 @@ def fetch_all():
             print(f"Source skipped: {url}: {exc}")
 
     # Direct Base64 V2Ray feed and its separate Clash config counterpart.
-    _fetch_reference_config(
-        "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml",
-        "zhuhaiuk_clash_yaml",
-    )
+    for config_group, config_url in CONFIG_REFERENCE_SOURCES:
+        if config_group == "zhuhaiuk_clash_yaml":
+            _fetch_reference_config(config_url, config_group)
     direct = _fetch_named_subscription(
         "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/nodes.txt",
         "zhuhaiuk_v2ray_base64",
