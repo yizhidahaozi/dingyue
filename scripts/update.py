@@ -151,6 +151,12 @@ def parse_uri(uri):
                 "server":data["add"], "port":int(data["port"]), "uuid":data["id"],
                 "alterId":int(data.get("aid",0)), "cipher":data.get("scy","auto"),
                 "tls":data.get("tls") == "tls", "network":data.get("net","tcp")}
+        if data.get("sni"):
+            node["servername"] = data["sni"]
+        if data.get("alpn"):
+            node["alpn"] = data["alpn"].split(",") if isinstance(data["alpn"], str) else data["alpn"]
+        if data.get("fp"):
+            node["fingerprint"] = data["fp"]
         if node["network"] == "ws":
             node["ws_path"] = data.get("path", "")
             node["ws_host"] = data.get("host", "")
