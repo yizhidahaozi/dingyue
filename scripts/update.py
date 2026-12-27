@@ -345,6 +345,10 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
                 self.skip_depth += 1
             if tag == "br" or tag in ("p", "div"):
                 self.parts.append(" ")
+            if tag == "a":
+                href = attrs.get("href", "")
+                if href.lower().startswith(("vmess://", "vless://", "trojan://", "ss://")):
+                    self.parts.append(href)
         def handle_endtag(self, tag):
             if tag in ("script", "style") and self.skip_depth:
                 self.skip_depth -= 1
@@ -352,7 +356,7 @@ def fetch_telegram_public_channel(channel="freeVPNjd", max_pages=4):
                 self.parts.append(" ")
         def handle_data(self, data):
             if not self.skip_depth:
-                self.parts.append(" ")
+                self.parts.append(data)
 
     base = f"https://t.me/s/{channel}"
     collected = []
@@ -661,6 +665,7 @@ def resolve_public_ipv4(server, timeout=2):
 
 def main():
     text = fetch_all()
+    uris = re.findall(r"(?:vmess|vless|trojan|ss)://[^\\s<>]+", text, flags=re.I)
     candidates, seen = [], set()
     for uri in uris:
         clean_uri = uri.rstrip(",;")
