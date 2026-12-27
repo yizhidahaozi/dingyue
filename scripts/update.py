@@ -702,6 +702,7 @@ def main():
     measured.sort(key=lambda item: item[2] if item[2] is not None else float("inf"))
     nodes = [node for node, _, _ in measured]
     valid_uris = [uri for _, uri, _ in measured]
+    Path("output").mkdir(parents=True, exist_ok=True)
     history, stable_uris, stability_summary = update_node_history(selected, proxy_results)
     if history is not None:
         Path("output/node-history.json").write_text(
