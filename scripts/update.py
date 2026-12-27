@@ -705,13 +705,13 @@ def main():
     history, stable_uris, stability_summary = update_node_history(selected, proxy_results)
     if history is not None:
         Path("output/node-history.json").write_text(
-            json.dumps(history, ensure_ascii=False, separators=(",", ":")) + "\\n",
+            json.dumps(history, ensure_ascii=False, separators=(",", ":")) + "\n",
             encoding="utf-8",
         )
         stable_set = set(stable_uris)
         stable_ordered = [uri for uri in valid_uris if uri in stable_set]
         if stable_ordered:
-            stable_payload = base64.b64encode("\\n".join(stable_ordered).encode("utf-8")).decode("ascii") + "\\n"
+            stable_payload = base64.b64encode("\n".join(stable_ordered).encode("utf-8")).decode("ascii") + "\n"
             Path("output/stable.txt").write_text(stable_payload, encoding="utf-8")
         else:
             Path("output/stable.txt").unlink(missing_ok=True)
