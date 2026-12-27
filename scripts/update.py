@@ -661,7 +661,6 @@ def resolve_public_ipv4(server, timeout=2):
 
 def main():
     text = fetch_all()
-                r"(?:vmess|vless|trojan|ss)://[^\s<>\"']+",
     candidates, seen = [], set()
     for uri in uris:
         clean_uri = uri.rstrip(",;")
