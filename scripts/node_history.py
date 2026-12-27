@@ -36,14 +36,32 @@ def load_node_history():
         return None
 
 
+def node_history_id(node, uri):
+    """Return a display-name-independent ID, falling back for unparsed nodes."""
+    identity = {field: value for field, value in node.items() if field != "name"}
+    if not identity:
+        return hashlib.sha256(uri.encode("utf-8")).hexdigest()
+    canonical = json.dumps(
+        identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _legacy_uri_id(uri):
+    return hashlib.sha256(uri.encode("utf-8")).hexdigest()
+
+
 def rank_by_test_need(candidates, history):
-    """Order candidates by oldest test, then fewest checks, then stable URI hash."""
+    """Order candidates by oldest test, then fewest checks, then stable identity hash."""
     nodes = history.get("nodes", {}) if isinstance(history, dict) else {}
 
     def priority(item):
-        _node, uri = item
-        node_id = hashlib.sha256(uri.encode("utf-8")).hexdigest()
-        checks = nodes.get(node_id, {}).get("checks", [])
+        node, uri = item
+        node_id = node_history_id(node, uri)
+        record = nodes.get(node_id)
+        if record is None:
+            record = nodes.get(_legacy_uri_id(uri), {})
+        checks = record.get("checks", [])
         valid = []
         for check in checks:
             try:
@@ -54,7 +72,7 @@ def rank_by_test_need(candidates, history):
             except (KeyError, TypeError, ValueError):
                 continue
         last_checked = max(valid).timestamp() if valid else 0
-        return (last_checked, len(valid), hashlib.sha256(uri.encode("utf-8")).digest())
+        return (last_checked, len(valid), bytes.fromhex(node_id))
 
     return sorted(candidates, key=priority)
 
@@ -74,7 +92,16 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
     nodes = history["nodes"]
     current_successes = []
     for (node, uri), (ok, latency_ms) in zip(selected, results):
-        node_id = hashlib.sha256(uri.encode("utf-8")).hexdigest()
+        node_id = node_history_id(node, uri)
+        legacy_id = _legacy_uri_id(uri)
+        if legacy_id != node_id and legacy_id in nodes:
+            legacy_record = nodes.pop(legacy_id)
+            if node_id in nodes:
+                merged = nodes[node_id].setdefault("checks", [])
+                merged.extend(legacy_record.get("checks", []))
+                merged.sort(key=lambda item: item.get("checked_at", ""))
+            else:
+                nodes[node_id] = legacy_record
         record = nodes.setdefault(node_id, {"checks": []})
         checks = record.setdefault("checks", [])
         checks.append({
@@ -150,7 +177,7 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
         "schema_version": 1,
         "updated_at": now.isoformat(),
         "window_days": WINDOW_DAYS,
-        "identity": "sha256 of exact original V2Ray share URI; raw URIs are not stored in history",
+        "identity": "sha256 of canonical parsed proxy fields excluding display name; raw URIs are not stored in history",
         "nodes": nodes,
     }
     summary = {

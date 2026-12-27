@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from node_history import rank_by_test_need
+from node_history import node_history_id, rank_by_test_need, update_node_history
 
 
 class NodeHistorySelectionTests(unittest.TestCase):
@@ -38,6 +38,46 @@ class NodeHistorySelectionTests(unittest.TestCase):
         }}
         ranked = rank_by_test_need(candidates, history)
         self.assertEqual(ranked[0][1], "vless://few")
+
+    def test_display_name_does_not_change_history_identity(self):
+        first = {"type": "vless", "server": "example.com", "port": 443, "uuid": "id", "name": "old"}
+        renamed = dict(first, name="new")
+        self.assertEqual(
+            node_history_id(first, "vless://id@example.com:443#old"),
+            node_history_id(renamed, "vless://id@example.com:443#new"),
+        )
+
+    def test_legacy_uri_history_is_migrated_and_preserved(self):
+        import hashlib
+        node = {"type": "vless", "server": "example.com", "port": 443, "uuid": "id", "name": "renamed"}
+        uri = "vless://id@example.com:443#renamed"
+        legacy_id = hashlib.sha256(uri.encode()).hexdigest()
+        stamp = "2026-12-26T00:00:00+00:00"
+        prior = {"schema_version": 1, "nodes": {
+            legacy_id: {"checks": [{"checked_at": stamp, "ok": True, "latency_ms": 120.0}]}
+        }}
+        history, stable, summary = update_node_history(
+            [(node, uri)], [(True, 100.0)],
+            checked_at=datetime(2026, 12, 27, tzinfo=timezone.utc),
+            prior_history=prior,
+        )
+        canonical_id = node_history_id(node, uri)
+        self.assertNotIn(legacy_id, history["nodes"])
+        self.assertEqual(len(history["nodes"][canonical_id]["checks"]), 2)
+        self.assertEqual(history["nodes"][canonical_id]["metrics"]["successes_30d"], 2)
+
+    def test_ranking_uses_canonical_history_after_rename(self):
+        older = {"type": "vless", "server": "old.example", "port": 443, "uuid": "a", "name": "old"}
+        newer = {"type": "vless", "server": "new.example", "port": 443, "uuid": "b", "name": "new"}
+        old_uri = "vless://a@old.example:443#renamed"
+        new_uri = "vless://b@new.example:443#new"
+        history = {"nodes": {
+            node_history_id(older, old_uri): {"checks": [{"checked_at": "2026-12-26T00:00:00+00:00"}]},
+            node_history_id(newer, new_uri): {"checks": [{"checked_at": "2026-12-27T00:00:00+00:00"}]},
+        }}
+        renamed_old = dict(older, name="renamed")
+        ranked = rank_by_test_need([(newer, new_uri), (renamed_old, old_uri)], history)
+        self.assertEqual(ranked[0][1], old_uri)
 
 
 if __name__ == "__main__":
