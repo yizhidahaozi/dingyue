@@ -933,8 +933,13 @@ def main():
             source["category"] = "网页采集"
         elif group in config_groups:
             source["category"] = "配置参考"
-        elif group in dynamic_file_groups:
+        elif group in dynamic_file_groups or any(
+            domain in source.get("url", "")
+            for domain in ("freev2raynodes.github.io", "clashnode.net", "clashfreenode.com")
+        ):
             source["category"] = "动态文件源"
+        elif source.get("url", "").startswith(("http://", "https://")) and group not in ("existing_core", "zhuhaiuk_v2ray_base64", "sfdr_v2ray_txt"):
+            source["category"] = "网页采集"
         else:
             source["category"] = "订阅直连"
     source_category_counts = {}
