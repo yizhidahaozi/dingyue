@@ -422,7 +422,7 @@ def main():
     # Reuse one history snapshot to prioritize nodes that have never been tested
     # or have gone the longest without a real proxy check. Japan retains its
     # reserved capacity, while the remaining pool uses the same fair ordering.
-    from node_history import load_node_history, rank_by_test_need
+    from node_history import load_node_history, rank_by_test_need, node_history_id
     prior_history = load_node_history()
     test_limit = min(400, len(tcp_candidates))
     jp_priority_limit = min(100, test_limit)
@@ -487,6 +487,15 @@ def main():
     Path("output").mkdir(parents=True, exist_ok=True)
     history, stable_uris, stability_summary = update_node_history(selected, proxy_results, prior_history=prior_history)
     if history is not None:
+        # Rank published nodes by transparent 30-day quality score; break ties by current latency.
+        def quality_order(item):
+            node, uri, latency = item
+            node_id = node_history_id(node, uri)
+            metrics = history.get("nodes", {}).get(node_id, {}).get("metrics", {})
+            return (-metrics.get("quality_score", 0), latency if latency is not None else float("inf"))
+        measured.sort(key=quality_order)
+        nodes = [node for node, _, _ in measured]
+        valid_uris = [uri for _, uri, _ in measured]
         Path("output/node-history.json").write_text(
             json.dumps(history, ensure_ascii=False, separators=(",", ":")) + "\n",
             encoding="utf-8",
@@ -652,6 +661,7 @@ def main():
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
         "latency_measurement": "curl HTTPS elapsed time in milliseconds; Japanese nodes require two successful independent checks and report the median; indicative only",
+        "node_quality_scoring": {"formula": "60% 30-day success rate + 20% recency within 30 days + 20% average successful HTTPS latency normalized to 2000 ms", "range": "0-100", "ordering": "descending quality score, then current measured HTTPS latency", "note": "New nodes with little history are scored from available checks; this is a prioritization heuristic, not a security or uptime guarantee."},
         "latency_tier_thresholds_ms": latency_thresholds,
         "latency_tier_counts": latency_tier_counts,
         "latency_unmeasured_count": latency_unmeasured_count,
@@ -671,6 +681,11 @@ def main():
             {
                 "name": n["name"], "protocol": n["type"], "server": n["server"],
                 "latency_ms": latency,
+                **({
+                    "quality_score": history.get("nodes", {}).get(node_history_id(n, valid_uris[i]), {}).get("metrics", {}).get("quality_score"),
+                    "success_rate_30d": history.get("nodes", {}).get(node_history_id(n, valid_uris[i]), {}).get("metrics", {}).get("success_rate_30d"),
+                    "checks_30d": history.get("nodes", {}).get(node_history_id(n, valid_uris[i]), {}).get("metrics", {}).get("checks_30d"),
+                } if history is not None else {}),
                 **({"latency_tier": latency_tier_by_uri[valid_uris[i]]} if valid_uris[i] in latency_tier_by_uri else {}),
                 **({"country_code": country_results[i][0], "country_name": country_results[i][1]}
                    if country_results[i][0] else {})

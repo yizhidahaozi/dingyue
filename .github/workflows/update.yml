@@ -77,6 +77,17 @@ jobs:
           cd publish
           git sparse-checkout set --no-cone '/output/' '/README.md' '/README_CN.md'
           cd ..
+          PYTHONPATH=scripts python - <<'PY'
+          import json
+          from pathlib import Path
+          from publish_guard import validate_publish_quality
+
+          current = json.loads(Path("output/manifest.json").read_text(encoding="utf-8"))
+          previous_path = Path("publish/output/manifest.json")
+          previous = json.loads(previous_path.read_text(encoding="utf-8")) if previous_path.is_file() else None
+          result = validate_publish_quality(current, previous)
+          print("Publication quality guard: " + json.dumps(result, ensure_ascii=False, sort_keys=True))
+          PY
           mkdir -p publish/output
           cp output/clash.yaml output/singbox.json output/all.txt output/v2ray-base64.txt output/manifest.json output/status.json publish/output/
           if [ -f output/node-history.json ]; then

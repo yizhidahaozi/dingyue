@@ -39,6 +39,21 @@ class NodeHistorySelectionTests(unittest.TestCase):
         ranked = rank_by_test_need(candidates, history)
         self.assertEqual(ranked[0][1], "vless://few")
 
+    def test_quality_score_rewards_success_recency_and_low_latency(self):
+        node = {"type": "vless", "server": "quality.example", "port": 443, "uuid": "q", "name": "quality"}
+        uri = "vless://q@quality.example:443#quality"
+        history, _, _ = update_node_history(
+            [(node, uri)], [(True, 100.0)],
+            checked_at=datetime(2026, 12, 27, tzinfo=timezone.utc),
+            prior_history={"schema_version": 1, "nodes": {}},
+        )
+        metrics = history["nodes"][node_history_id(node, uri)]["metrics"]
+        self.assertEqual(metrics["checks_30d"], 1)
+        self.assertEqual(metrics["success_rate_30d"], 1.0)
+        self.assertEqual(metrics["average_latency_ms_30d"], 100.0)
+        self.assertGreaterEqual(metrics["quality_score"], 79.0)
+        self.assertLessEqual(metrics["quality_score"], 100.0)
+
     def test_display_name_does_not_change_history_identity(self):
         first = {"type": "vless", "server": "example.com", "port": 443, "uuid": "id", "name": "old"}
         renamed = dict(first, name="new")

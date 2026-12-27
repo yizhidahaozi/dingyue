@@ -153,10 +153,35 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
                 streak += 1
             else:
                 break
+        successful_latencies = [
+            check["latency_ms"] for check in checks
+            if check.get("ok") and isinstance(check.get("latency_ms"), (int, float))
+        ]
+        average_latency = (
+            round(sum(successful_latencies) / len(successful_latencies), 1)
+            if successful_latencies else None
+        )
+        last_checked = datetime.fromisoformat(checks[-1]["checked_at"]) if checks else None
+        if last_checked and last_checked.tzinfo is None:
+            last_checked = last_checked.replace(tzinfo=timezone.utc)
+        age_days = max(0.0, (now - last_checked.astimezone(timezone.utc)).total_seconds() / 86400) if last_checked else WINDOW_DAYS
+        success_component = 60.0 * rate
+        recency_component = 20.0 * max(0.0, 1.0 - age_days / WINDOW_DAYS)
+        latency_component = 20.0 * (
+            1.0 - min(average_latency / 2000.0, 1.0)
+        ) if average_latency is not None else 0.0
+        quality_score = round(success_component + recency_component + latency_component, 1)
         record["metrics"] = {
             "checks_30d": total,
             "successes_30d": successes,
             "success_rate_30d": round(rate, 4),
+            "average_latency_ms_30d": average_latency,
+            "quality_score": quality_score,
+            "quality_score_components": {
+                "success_rate_points": round(success_component, 1),
+                "recency_points": round(recency_component, 1),
+                "latency_points": round(latency_component, 1),
+            },
             "consecutive_successes": streak,
             "last_checked_at": checks[-1]["checked_at"] if checks else None,
             "last_success_at": next(
@@ -191,7 +216,7 @@ def update_node_history(selected, results, checked_at=None, prior_history=None):
         "mean_success_rate_30d": round(sum(success_rates) / len(success_rates), 4) if success_rates else None,
         "latency_sample_count_30d": len(latency_samples),
         "stable_definition": "currently passing nodes with at least 2 checks in 30 days and >=80% historical success",
-        "metrics_note": "Per-node metrics are derived from retained checks; this is historical test consistency, not uptime monitoring.",
+        "metrics_note": "Per-node metrics are derived from retained checks; quality_score is 60% success rate, 20% recency within 30 days, and 20% average HTTPS latency normalized to 2000 ms. This is historical test consistency, not uptime monitoring.",
     }
     # Count repeated-success streaks from the persisted per-node metrics.
     summary["nodes_with_consecutive_successes_count"] = sum(
