@@ -76,6 +76,9 @@ jobs:
           cd ..
           mkdir -p publish/output
           cp output/clash.yaml output/singbox.json output/all.txt output/v2ray-base64.txt output/manifest.json output/status.json publish/output/
+          if [ -f output/node-history.json ]; then cp output/node-history.json publish/output/node-history.json; fi
+          rm -f publish/output/stable.txt
+          if [ -f output/stable.txt ]; then cp output/stable.txt publish/output/stable.txt; fi
           rm -rf publish/output/by-country/v2ray
           mkdir -p publish/output/by-country/v2ray
           if [ -d output/by-country/v2ray ]; then cp output/by-country/v2ray/*.txt publish/output/by-country/v2ray/; fi
@@ -107,6 +110,7 @@ jobs:
               f"> **最近成功更新：** {checked_local:%Y-%m-%d %H:%M:%S}（北京时间，UTC+8）",
               f"> **本轮采集：** {manifest.get('fetched_uri_count', 0):,} 条受支持 URI · **TCP 可达：** {manifest.get('unique_tcp_reachable_count', 0):,} 个",
               f"> **实际代理测试：** {manifest.get('proxy_tested_count', 0):,} 个 · **实测可用并已发布：** {manifest.get('proxy_usable_count', 0):,} 个",
+              (f"> **历史稳定订阅：** [{manifest.get('stability_tracking', {}).get('stable_subscription_count', 0)} 个节点](https://raw.githubusercontent.com/yizhidahaozi/free-vpn-subscriptions/main/output/stable.txt)" if manifest.get('stability_tracking', {}).get('stable_subscription_count', 0) else "> **历史稳定订阅：** 正在积累跨轮测试记录"),
               f"> **地区覆盖：** {len(manifest.get('country_subscription_counts', {}))} 个国家 / 地区 · **成功获取来源端点：** {manifest.get('sources_succeeded', 0)} 个",
               f"> **协议分布：** " + " · ".join(f"{k.upper()} {v}" for k, v in sorted(manifest.get("protocol_counts", {}).items()))
           ]
