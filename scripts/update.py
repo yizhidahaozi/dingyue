@@ -774,6 +774,33 @@ def main():
         country_payload = base64.b64encode("\n".join(uris_for_country).encode("utf-8")).decode("ascii") + "\n"
         (country_dir / f"{code}.txt").write_text(country_payload, encoding="utf-8")
 
+    # Export latency tiers using measured end-to-end HTTPS proxy latency.
+    latency_dir = Path("output/by-latency/v2ray")
+    latency_dir.mkdir(parents=True, exist_ok=True)
+    for old_file in latency_dir.glob("*.txt"):
+        old_file.unlink()
+    latency_thresholds = {"low_max_ms": 300, "medium_max_ms": 800}
+    latency_uri_groups = {"low": [], "medium": [], "high": []}
+    latency_tier_by_uri = {}
+    latency_unmeasured_count = 0
+    for node, uri, latency_ms in measured:
+        if latency_ms is None:
+            latency_unmeasured_count += 1
+            continue
+        if latency_ms <= latency_thresholds["low_max_ms"]:
+            tier = "low"
+        elif latency_ms <= latency_thresholds["medium_max_ms"]:
+            tier = "medium"
+        else:
+            tier = "high"
+        latency_uri_groups[tier].append(uri)
+        latency_tier_by_uri[uri] = tier
+    for tier, tier_uris in latency_uri_groups.items():
+        if tier_uris:
+            payload = base64.b64encode("\n".join(tier_uris).encode("utf-8")).decode("ascii") + "\n"
+            (latency_dir / f"{tier}.txt").write_text(payload, encoding="utf-8")
+    latency_tier_counts = {tier: len(items) for tier, items in latency_uri_groups.items()}
+
     raw = "\n".join(valid_uris).encode()
     encoded = base64.b64encode(raw).decode() + "\n"
     Path("output/all.txt").write_text(encoded, encoding="utf-8")
@@ -805,6 +832,9 @@ def main():
         "protocol_counts": {kind: sum(1 for n in nodes if n["type"] == kind)
                             for kind in ("vmess", "vless", "trojan", "ss")},
         "latency_measurement": "curl HTTPS elapsed time in milliseconds; Japanese nodes require two successful independent checks and report the median; indicative only",
+        "latency_tier_thresholds_ms": latency_thresholds,
+        "latency_tier_counts": latency_tier_counts,
+        "latency_unmeasured_count": latency_unmeasured_count,
         "geoip_source": {
             "name": "DB-IP IP to Country Lite",
             "url": "https://db-ip.com/db/download/ip-to-country-lite",
@@ -821,6 +851,7 @@ def main():
             {
                 "name": n["name"], "protocol": n["type"], "server": n["server"],
                 "latency_ms": latency,
+                **({"latency_tier": latency_tier_by_uri[valid_uris[i]]} if valid_uris[i] in latency_tier_by_uri else {}),
                 **({"country_code": country_results[i][0], "country_name": country_results[i][1]}
                    if country_results[i][0] else {})
             }
@@ -884,6 +915,24 @@ def main():
         if len(country_decoded) != manifest["country_subscription_counts"].get(country_file.stem, 0):
             raise RuntimeError(f"Country subscription count mismatch: {country_file.name}")
     print(f"Validated {len(list(country_dir.glob('*.txt')))} country-specific v2rayNG subscriptions.")
+
+    tier_membership = []
+    for tier_file in sorted(latency_dir.glob("*.txt")):
+        if tier_file.stem not in ("low", "medium", "high"):
+            raise RuntimeError(f"Unexpected latency tier file: {tier_file.name}")
+        tier_decoded = base64.b64decode(tier_file.read_text(encoding="utf-8").strip(), validate=True).decode("utf-8").splitlines()
+        if not tier_decoded or any(uri not in valid_uris for uri in tier_decoded):
+            raise RuntimeError(f"Latency subscription contains invalid or untested URIs: {tier_file.name}")
+        if len(tier_decoded) != manifest["latency_tier_counts"].get(tier_file.stem, 0):
+            raise RuntimeError(f"Latency subscription count mismatch: {tier_file.name}")
+        if any(latency_tier_by_uri.get(uri) != tier_file.stem for uri in tier_decoded):
+            raise RuntimeError(f"Latency subscription contains a URI in the wrong tier: {tier_file.name}")
+        tier_membership.extend(tier_decoded)
+    if len(tier_membership) != len(set(tier_membership)):
+        raise RuntimeError("Latency tier subscriptions overlap.")
+    if len(tier_membership) + latency_unmeasured_count != len(valid_uris):
+        raise RuntimeError("Latency tier subscriptions do not account for every proxy-usable node.")
+    print("Validated latency tier subscriptions: " + json.dumps(latency_tier_counts, sort_keys=True))
     print(f"Validated {len(decoded_uris)} original V2Ray URIs for v2rayNG subscription output.")
     print(f"Exported {len(nodes)} TCP-reachable nodes from {len(uris)} candidates.")
 
